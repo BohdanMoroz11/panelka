@@ -34,3 +34,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ochre); out
 .reset { color: var(--dim); font-size: 12.5px; text-decoration: underline; margin-top: 8px; }
 #load { position: fixed; inset: 0; background: var(--paper); display: grid; place-content: center; text-align: center; transition: opacity .7s; } #load.gone { opacity: 0; pointer-events: none; } #load h1 { font-size: 54px; margin: 0; color: var(--green); } #load p { color: var(--dim); margin: 4px 0 14px; } .bar { width: 280px; height: 6px; background: var(--paper2); border-radius: 3px; } .bar i { display: block; height: 100%; width: 0; background: var(--ochre); border-radius: 3px; }
 @media (max-width: 1000px) { .top { gap: 12px; } .top label { display: none; } .policy { width: 262px; } .info { width: 250px; } .osm { left: 286px; } .notes { width: 250px; } }
+.policy { width: 330px; } .osm { left: 354px; }
+.policy p { min-height: 0; } .policy p.peek { color: var(--ink); }
+.status { margin-top: 8px; font-size: 12.5px; } .status > div { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; } .show { color: var(--green); text-decoration: underline; white-space: nowrap; font-size: 12.5px; } .show:hover { color: var(--ink); }
+.status .track { display: block; position: relative; height: 6px; background: var(--paper2); border-radius: 3px; margin-top: 4px; } .status i { display: block; height: 100%; border-radius: 3px; background: var(--green); } .status i.bad { background: var(--red); } .status u { position: absolute; top: -2px; width: 2px; height: 10px; background: var(--ink); } .status u[hidden] { display: none; }
+.policy .pace { margin-top: 4px; color: var(--ink); }
+.speed .live { border-right: 2px solid var(--paper); padding: 5px 13px; }
+.info { max-height: calc(100% - 82px); overflow: auto; width: 320px; } .why { margin: 12px 0; font-size: 13px; } .why h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; } .why div { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; } .why b { font-weight: 600; } .why .pro b { color: var(--green); } .why .con b { color: var(--red); }
+@media (max-width: 1000px) { .policy { width: 280px; } .info { width: 260px; } .osm { left: 300px; } }

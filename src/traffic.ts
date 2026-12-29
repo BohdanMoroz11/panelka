@@ -1,9 +1,8 @@
 // Cars, trams and garbage trucks following the real street and track network.
 import * as THREE from 'three';
-import { Builder, Frame, M, rgb, type V3 } from './builder.ts';
 import { h, pick, clamp } from './rng.ts';
 import { HALF, type CityMap, type P } from './map.ts';
-import { CAR_COLORS, carGeometry } from './props.ts';
+import { CAR_TYPES, carColor, carGeometry, carType, garbageTruck, tramCar } from './models.ts';
 import type { Sim } from './sim.ts';
 
 interface Link { to: number; w: number; c: number; ow: boolean }
@@ -66,32 +65,16 @@ class Vehicle {
   place() { const [fx, fz] = this.at(this.s), [bx, bz] = this.at(this.s - Math.min(this.len, 6) * 0.65), l = Math.hypot(fx - bx, fz - bz) || 1; this.dx = (fx - bx) / l; this.dz = (fz - bz) / l; this.x = (fx + bx) / 2; this.z = (fz + bz) / 2; }
 }
 
-function tramCar(cab: number): THREE.BufferGeometry {
-  const b = new Builder(); b.dirt = 0.15; const f = new Frame(0, 0, 1, 0), Y = rgb('#e3a81e'), W = rgb('#efece2'), D = rgb('#23282c'), L = 3.45;
-  b.fbox(f, -L, L, 0.35, 1.25, -1.15, 1.15, Y); b.fbox(f, -L, L, 1.25, 2.55, -1.13, 1.13, W); b.fbox(f, -L, L, 2.55, 3.15, -1.15, 1.15, Y); b.fbox(f, -L * 0.7, L * 0.5, 3.15, 3.4, -0.7, 0.7, rgb('#9a9c9a'));
-  for (const s of [-1, 1]) for (let k = 0; k < 4; k++) { const u0 = -L + 0.25 + k * 1.68, u1 = u0 + 1.45, z = s * 1.16, a: V3 = [u0, 1.3, z], e: V3 = [u1, 1.3, z], g: V3 = [u1, 2.5, z], i: V3 = [u0, 2.5, z]; if (s > 0) b.quad(a, e, g, i, D, M.shop, [0, 0, 0.33, 1], 0.5); else b.quad(e, a, i, g, D, M.shop, [0, 0, 0.33, 1], 0.5); }
-  if (cab) { const x = cab * (L + 0.02); b.box(x, 0.4, 0, 0.3, 2.6, 2.1, Y); const s = cab > 0 ? 1 : -1, X = x + s * 0.16; b.quad([X, 1.35, s * 0.95], [X, 1.35, -s * 0.95], [X, 2.5, -s * 0.95], [X, 2.5, s * 0.95], D, M.shop, [0, 0, 0.33, 1], 0.4); for (const z of [-0.7, 0.7]) b.box(X, 0.75, z, 0.06, 0.18, 0.3, rgb('#fff4d0')); }
-  else { b.box(0, 3.4, 0, 0.08, 2.1, 0.08, D); b.box(0, 5.45, 0, 0.1, 0.06, 1.5, D); }
-  for (const x of [-2, 2]) b.box(x, 0, 0, 1.6, 0.4, 1.5, D);
-  return b.geometry();
-}
-function truckGeometry(): THREE.BufferGeometry {
-  const b = new Builder(); b.dirt = 0.6; const f = new Frame(0, 0, 1, 0), O = rgb('#d8782a'), W = rgb('#e8e6de'), D = rgb('#1d2226');
-  b.fbox(f, 2, 3.7, 0.6, 2.7, -1.15, 1.15, W); b.quad([3.72, 1.6, 1], [3.72, 1.6, -1], [3.72, 2.5, -1], [3.72, 2.5, 1], D); b.fbox(f, -3.1, 1.8, 0.9, 3.1, -1.2, 1.2, O); b.fbox(f, -3.9, -3.1, 0.7, 2.6, -1.1, 1.1, rgb('#a85a1e'));
-  b.fbox(f, -3.6, 3.6, 0.5, 0.75, -0.9, 0.9, D); for (const x of [-2.4, -1.2, 2.7]) for (const s of [-1, 1]) b.box(x, 0, s * 1, 0.95, 0.95, 0.3, D); b.box(2.8, 2.7, 0, 0.3, 0.18, 1.2, rgb('#f0a020'));
-  return b.geometry();
-}
-
 export class Traffic {
   root = new THREE.Group(); cars: Vehicle[] = []; road: Graph; rails: Graph;
   private carMesh: THREE.InstancedMesh[]; private tramMesh: THREE.InstancedMesh[]; private truckMesh: THREE.InstancedMesh; private siteNode: number[]; private seed = 1;
   constructor(map: CityMap, sim: Sim, mat: THREE.Material) {
-    this.road = Graph.build(map.roads); this.rails = Graph.build(map.tram, true);
+    this.road = Graph.build(map.roads.filter((r) => !r.depot)); this.rails = Graph.build(map.tram, true);
     const im = (g: THREE.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, mat, n); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.count = 0; this.root.add(m); return m; };
-    this.carMesh = [0, 1, 2].map((t) => im(carGeometry(t), 120)); this.tramMesh = [1, 0, -1].map((c) => im(tramCar(c), 8)); this.truckMesh = im(truckGeometry(), 8);
+    this.carMesh = Array.from({ length: CAR_TYPES }, (_, t) => im(carGeometry(t), 100)); this.tramMesh = [1, 0, -1].map((c) => im(tramCar(c), 8)); this.truckMesh = im(garbageTruck(), 8);
     this.siteNode = sim.binDefs.map((b) => this.road.nearest(b.x, b.z));
     const inner = [...this.road.pos.keys()].filter((n) => { const [x, z] = this.road.pos.get(n)!; return Math.abs(x) < 490 && Math.abs(z) < 490 && (this.road.out.get(n) ?? []).some((l) => l.c >= 2); });
-    for (let i = 0; i < 95; i++) { const v = new Vehicle('car', this.road, 4.2, 7 + h(i, 1) * 5, i * 7 + 1); v.model = h(i, 2) < 0.5 ? 0 : h(i, 2) < 0.88 ? 1 : 2; v.color = i; v.start(pick(inner, h(i, 3))); this.cars.push(v); }
+    for (let i = 0; i < 95; i++) { const v = new Vehicle('car', this.road, 4.2, 7 + h(i, 1) * 5, i * 7 + 1); v.model = i % 9 === 0 ? 6 : carType(h(i, 2)); v.color = i; v.start(pick(inner, h(i, 3))); this.cars.push(v); }
     const rn = [...this.rails.out.entries()].filter(([, l]) => l.length).map(([n]) => n);
     for (let i = 0; i < 6; i++) { const v = new Vehicle('tram', this.rails, 21, 9, i * 13 + 5); v.start(pick(rn, (i + 0.5) / 6)); this.cars.push(v); }
     for (let i = 0; i < 6; i++) { const v = new Vehicle('truck', this.road, 7.5, 7, i * 11 + 3); v.model = i; this.cars.push(v); }
@@ -124,11 +107,11 @@ export class Traffic {
     this.draw();
   }
   private draw() {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), n = [0, 0, 0]; let tr = 0, tk = 0;
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), n = new Array<number>(CAR_TYPES).fill(0); let tr = 0, tk = 0;
     const put = (im: THREE.InstancedMesh, i: number, x: number, z: number, dx: number, dz: number) => im.setMatrixAt(i, m.compose(p.set(x, 0, z), q.setFromAxisAngle(up, Math.atan2(-dz, dx)), one));
     for (const c of this.cars) {
-      if (!c.alive || Math.max(Math.abs(c.x), Math.abs(c.z)) > HALF + 40) continue;
-      if (c.mode === 'car') { const i = n[c.model]++; put(this.carMesh[c.model], i, c.x, c.z, c.dx, c.dz); this.carMesh[c.model].setColorAt(i, new THREE.Color(pick(CAR_COLORS, h(c.color, 33)))); }
+      if (!c.alive || Math.max(Math.abs(c.x), Math.abs(c.z)) > HALF - 3) continue;
+      if (c.mode === 'car') { const i = n[c.model]++; put(this.carMesh[c.model], i, c.x, c.z, c.dx, c.dz); this.carMesh[c.model].setColorAt(i, new THREE.Color(carColor(c.model, h(c.color, 33)))); }
       else if (c.mode === 'truck') put(this.truckMesh, tk++, c.x, c.z, c.dx, c.dz);
       else { for (let k = 0; k < 3; k++) { const [fx, fz] = c.at(c.s - k * 7.1), [bx, bz] = c.at(c.s - k * 7.1 - 6.6), l = Math.hypot(fx - bx, fz - bz) || 1; put(this.tramMesh[k], tr, (fx + bx) / 2, (fz + bz) / 2, (fx - bx) / l, (fz - bz) / l); } tr++; }
     }

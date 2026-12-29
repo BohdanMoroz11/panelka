@@ -3,7 +3,8 @@ import * as THREE from 'three';
 import { U, NOISE } from './material.ts';
 import { seasonUniforms } from './props.ts';
 import { clamp, h } from './rng.ts';
-import { Builder, M, rgb } from './builder.ts';
+import { Builder, rgb } from './builder.ts';
+import { HALF } from './map.ts';
 
 const c = (s: string) => new THREE.Color(s), ramp = (a: THREE.Color, b: THREE.Color, t: number) => a.clone().lerp(b, clamp(t));
 export class Sky {
@@ -36,7 +37,7 @@ gl_FragColor=vec4(col,1.);
     this.dir.set(-Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).normalize();
     const alt = Math.abs(a) > Math.PI ? -0.5 : this.dir.y; this.night = clamp((0.1 - alt) / 0.2); const gold = clamp(1 - alt / 0.38) * (1 - this.night), n = this.night;
     const winter = clamp(-Math.cos(((doy - 200) / 365) * Math.PI * 2) * 1.5 - 0.25); // the cold lags the sun by a month
-    U.uNight.value = clamp((n - 0.25) * 1.6); U.uSnow.value = clamp((winter - 0.35) * 1.6);
+    U.uNight.value = clamp((n - 0.25) * 1.6); U.uSnow.value = 0; // Snow stays off until the city has a way to clear it.
     seasonUniforms.uLeaf.value = clamp(Math.min((doy - 82) / 42, (330 - doy) / 28)); seasonUniforms.uAutumn.value = clamp((doy - 268) / 32);
     const top = ramp(ramp(ramp(c('#4f86c0'), c('#8fa3b5'), winter * 0.8), c('#5a78a8'), gold), c('#060a18'), n), hor = ramp(ramp(ramp(c('#c4d6e2'), c('#ccd2d6'), winter), c('#eab98a'), gold * 0.8), c('#141a2c'), n);
     this.u.uTop.value.copy(top); this.u.uHor.value.copy(hor); this.u.uCl.value = 0.35 + winter * 0.7; this.u.uSunC.value.copy(ramp(c('#fff3dc'), c('#ff9a50'), gold)).multiplyScalar(1 - n);
@@ -51,14 +52,22 @@ gl_FragColor=vec4(col,1.);
     this.mesh.position.copy(cam);
   }
 }
-/** The rest of the city: plain blocks fading into the haze so the district does not float in a void. */
-export function horizon(): Builder {
-  const b = new Builder(); b.dirt = 0.5;
+/** Outside the district: an unpainted architect's model of the city, so it is obvious where your responsibility ends. */
+export function horizon(): THREE.Mesh {
+  const b = new Builder();
   for (let i = 0; i < 1500; i++) {
-    const a = h(i, 1) * 6.283, d = 590 + h(i, 2) ** 1.4 * 1500, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.max(Math.abs(x), Math.abs(z)) < 575) continue;
-    const slab = h(i, 3) < 0.45, lv = slab ? 8 + Math.floor(h(i, 4) * 3) : h(i, 3) > 0.94 ? 15 + Math.floor(h(i, 4) * 6) : 2 + Math.floor(h(i, 4) * 5), hh = lv * 2.8 + 1, w = slab ? 36 + h(i, 5) * 40 : 14 + h(i, 5) * 12, dp = 12, rot = Math.floor(h(i, 6) * 4) * 1.571 + 0.46;
-    b.box(x, 0, z, w, hh, dp, rgb(['#a9a59b', '#b3aca0', '#c9b88f', '#d0c8b8', '#bfae93'][i % 5]), M.panel, rot);
-    if (d < 1300) { const f = Math.cos(rot), s = -Math.sin(rot), n = Math.floor(w / 3.3); for (const sd of [1, -1]) for (let k = 0; k < n; k++) for (let l = 0; l < lv; l++) { if (h(i, k, l) < 0.25) continue; const u = (k + 0.5) * (w / n) - w / 2, ox = x - s * (dp / 2 + 0.05) * sd, oz = z + f * (dp / 2 + 0.05) * sd, y = 1.6 + l * 2.8, q = 0.85 * sd; b.quad([ox + f * (u - q), y, oz + s * (u - q)], [ox + f * (u + q), y, oz + s * (u + q)], [ox + f * (u + q), y + 1.5, oz + s * (u + q)], [ox + f * (u - q), y + 1.5, oz + s * (u - q)], rgb('#d8d4ca'), M.window, [0, 0, 1, 1], h(i, k, l)); } }
+    const a = h(i, 1) * 6.283, d = 590 + h(i, 2) ** 1.4 * 1500, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.max(Math.abs(x), Math.abs(z)) < 585) continue;
+    const slab = h(i, 3) < 0.45, lv = slab ? 8 + Math.floor(h(i, 4) * 3) : h(i, 3) > 0.94 ? 15 + Math.floor(h(i, 4) * 6) : 2 + Math.floor(h(i, 4) * 5); b.box(x, 0, z, slab ? 36 + h(i, 5) * 40 : 14 + h(i, 5) * 12, lv * 2.8 + 1, 12, rgb('#ffffff'), 0, Math.floor(h(i, 6) * 4) * 1.571 + 0.46);
   }
-  return b;
+  const m = new THREE.MeshLambertMaterial({ color: '#cfc9ba' });
+  m.onBeforeCompile = (s) => { s.uniforms.uNight = U.uNight; s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW,vN2;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=position; vN2=normal;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW,vN2; uniform float uNight;\n${NOISE}`).replace('#include <color_fragment>', `vec2 w=vec2(dot(vW.xz,vec2(-vN2.z,vN2.x))/3.4,(vW.y-1.)/2.8); vec2 f=abs(fract(w)-.5); totalEmissiveRadiance+=step(abs(vN2.y),.5)*step(max(f.x*1.3,f.y),.24)*step(.68,h21(floor(w)))*uNight*vec3(.5,.3,.12);`); };
+  const mesh = new THREE.Mesh(b.geometry(), m); mesh.receiveShadow = false; return mesh;
+}
+/** A faint curtain along the district line, only noticeable when you come close. */
+export function boundary(): THREE.Mesh {
+  const H = HALF, y = 3.2, p = [-H, 0, -H, H, 0, -H, H, 0, H, -H, 0, H], v: number[] = [], uv: number[] = [], idx: number[] = [];
+  for (let i = 0; i < 4; i++) { const a = i * 3, c = ((i + 1) % 4) * 3, k = v.length / 3; v.push(p[a], 0, p[a + 2], p[c], 0, p[c + 2], p[c], y, p[c + 2], p[a], y, p[a + 2]); uv.push(0, 0, 1, 0, 1, 1, 0, 1); idx.push(k, k + 1, k + 2, k, k + 2, k + 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexShader: 'varying float h; varying vec3 w; void main(){ h=uv.y; w=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying float h; varying vec3 w; void main(){ float s=step(.5,fract((w.x+w.z)*.12)); gl_FragColor=vec4(.18,.46,.35,pow(1.-h,1.6)*(.22+.16*s)); }' }));
+  m.renderOrder = 3; m.frustumCulled = false; return m;
 }

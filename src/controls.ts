@@ -7,11 +7,13 @@ import { clamp } from './rng.ts';
 const EYE = 1.68, R = 0.35;
 export class Controls {
   walking = false; yaw = 0; pitch = 0; readonly map: MapControls; onMode = () => {};
-  private keys = new Set<string>(); private bob = 0; private saved = { p: new THREE.Vector3(), t: new THREE.Vector3() }; private drag = false; private anim: { t: number; p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3 } | null = null;
+  private keys = new Set<string>(); private bob = 0; private zoom = 0; private saved = { p: new THREE.Vector3(), t: new THREE.Vector3() }; private drag = false; private anim: { t: number; p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3 } | null = null;
   readonly cam: THREE.PerspectiveCamera; private el: HTMLElement; private occ: Occupancy;
   constructor(cam: THREE.PerspectiveCamera, el: HTMLElement, occ: Occupancy) {
     this.cam = cam; this.el = el; this.occ = occ;
-    this.map = new MapControls(cam, el); Object.assign(this.map, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: 1.47, minDistance: 18, maxDistance: 900, zoomToCursor: true });
+    this.map = new MapControls(cam, el); Object.assign(this.map, { enableDamping: true, dampingFactor: 0.09, maxPolarAngle: 1.47, minDistance: 8, maxDistance: 950, enableZoom: false });
+    // Own zoom: toward the middle of the screen, quick, and it keeps working while rotating or panning.
+    el.addEventListener('wheel', (e) => { e.preventDefault(); if (this.walking) return; const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1) * (e.ctrlKey ? 5 : 1); this.zoom = clamp(this.zoom + clamp(px, -240, 240) * 0.0042, -2.2, 2.2); this.anim = null; }, { passive: false });
     addEventListener('keydown', (e) => { if ((e.target as HTMLElement).tagName === 'INPUT') return; if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault(); this.keys.add(e.code); });
     addEventListener('keyup', (e) => this.keys.delete(e.code)); addEventListener('blur', () => this.keys.clear());
     el.addEventListener('pointerdown', () => { if (this.walking) { this.drag = true; this.lock(); } }); addEventListener('pointerup', () => (this.drag = false));
@@ -36,6 +38,7 @@ export class Controls {
     if (!this.walking) {
       if (this.anim) { const a = this.anim; a.t = Math.min(1, a.t + dt / 0.9); const e = a.t * a.t * (3 - 2 * a.t); this.cam.position.lerpVectors(a.p0, a.p1, e); this.map.target.lerpVectors(a.t0, a.t1, e); if (a.t >= 1) this.anim = null; }
       if (f || s) { const d = new THREE.Vector3().subVectors(this.map.target, this.cam.position); d.y = 0; d.normalize(); const v = this.cam.position.distanceTo(this.map.target) * 0.9 * dt, mx = (d.x * f - d.z * s) * v, mz = (d.z * f + d.x * s) * v; this.cam.position.x += mx; this.cam.position.z += mz; this.map.target.x += mx; this.map.target.z += mz; }
+      if (Math.abs(this.zoom) > 0.0005) { const st = this.zoom * Math.min(1, dt * 13), o = this.cam.position.clone().sub(this.map.target), d = o.length(), n = clamp(d * Math.exp(st), 9, 950); this.zoom = n === 9 || n === 950 ? 0 : this.zoom - st; this.cam.position.copy(this.map.target).addScaledVector(o, n / d); }
       const t = this.map.target, cx = clamp(t.x, -HALF, HALF), cz = clamp(t.z, -HALF, HALF); this.cam.position.x += cx - t.x; this.cam.position.z += cz - t.z; t.set(cx, 0, cz); this.map.update(); return;
     }
     const sp = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 7 : 2.4, l = Math.hypot(f, s) || 1, sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), dx = ((-sn * f + cs * s) / l) * sp * dt, dz = ((-cs * f - sn * s) / l) * sp * dt, p = this.cam.position;

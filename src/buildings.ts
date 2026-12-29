@@ -2,7 +2,7 @@
 import { Builder, Frame, M, rgb, shade, mix, type V3 } from './builder.ts';
 import { cells, shopSigns, type Cell } from './atlas.ts';
 import { h, pick, clamp } from './rng.ts';
-import { area, centroid, type BuildingDef, type Occupancy, type P } from './map.ts';
+import { area, centroid, type BuildingDef, type Occupancy, type P, type Yard } from './map.ts';
 import type { BState } from './sim.ts';
 
 export const FLOOR = { panel: 2.8, brick: 3, newb: 2.95, house: 2.9, garage: 2.5, retail: 3.8, public: 3.5, industrial: 4.2, church: 6, site: 3 } as const;
@@ -53,31 +53,59 @@ export function buildBuilding(def: BuildingDef, b: BState, occ: Occupancy, self:
     bl.quad(f.at(u + w / 2, y, d), f.at(u - w / 2, y, d), f.at(u - w / 2, y + ht, d), f.at(u + w / 2, y + ht, d), WHITE, M.sign, [c[0], c[1], c[2], c[3]], glow);
   }
 
+  /** What is behind the glass; the shader furnishes the room accordingly. */
+  function goods(t: string) { return t === 'vacant' ? 0 : ['clothes', 'shoes', 'tailor', 'second_hand'].includes(t) ? 2 : ['cafe', 'restaurant', 'bar', 'pub', 'fast_food'].includes(t) ? 3 : ['pharmacy', 'optician', 'dentist', 'bank', 'cosmetics'].includes(t) ? 4 : ['hardware', 'car_parts', 'car_repair', 'electronics', 'pawnbroker', 'appliance', 'houseware'].includes(t) ? 5 : ['hairdresser', 'beauty'].includes(t) ? 6 : 1; }
+
   function shopfronts(e: Edge, y: number, hgt: number): [number, number][] {
-    const used: [number, number][] = [];
+    const used: [number, number][] = [], f = e.f;
     (def.shops ?? []).filter((s) => s[0] === e.i).sort((m, n) => m[1] - n[1]).forEach((s, k) => {
-      const w = Math.min(5.2, e.l - 0.6), u = clamp(s[1], w / 2 + 0.3, e.l - w / 2 - 0.3);
-      if (used.some(([a, c]) => u + w / 2 > a && u - w / 2 < c) || nb(e.f, u) > 2) return;
-      used.push([u - w / 2, u + w / 2]);
-      const vacant = s[2] === 'vacant', open = !vacant, seed = vacant ? 0 : 0.3 + r(40, e.i, k) * 0.7;
-      const y1 = y + hgt - 0.15;
-      main.wall(e.f, u - w / 2, u + w / 2, 0.1, y1, 0.05, rgb('#6e6a64'));
-      if (vacant && r(41, k) < 0.5) main.wall(e.f, u - w / 2 + 0.15, u + w / 2 - 0.15, 0.35, y1 - 0.75, 0.08, rgb('#8a8f94'), M.metal, 0, 0);
-      else main.wall(e.f, u - w / 2 + 0.15, u + w / 2 - 0.15, 0.35, y1 - 0.75, 0.08, pick([WHITE, DARK, rgb('#8c5a34')], r(42, k)), M.shop, seed);
-      main.wall(e.f, u + w / 2 - 1.35, u + w / 2 - 0.35, 0.1, y1 - 0.8, 0.1, DARK, M.window, seed);
-      const c = pick(shopSigns(s[2]), r(43, e.i, k));
-      sign(main, e.f, c, u, y1 - 0.72, Math.min(w - 0.2, 4.4), 0.22, open ? 0.8 : 0);
-      if (open && r(44, k, e.i) < 0.4) { // awning
-        const col = pick([rgb('#a83232'), rgb('#2f6b45'), rgb('#d8c890'), rgb('#36558f')], r(45, k));
-        const a = e.f; detail.quad(a.at(u + w / 2, y1 - 1.05, 1.5), a.at(u - w / 2, y1 - 1.05, 1.5), a.at(u - w / 2, y1 - 0.72, 0.1), a.at(u + w / 2, y1 - 0.72, 0.1), col);
-        detail.quad(a.at(u + w / 2, y1 - 1.25, 1.5), a.at(u - w / 2, y1 - 1.25, 1.5), a.at(u - w / 2, y1 - 1.05, 1.5), a.at(u + w / 2, y1 - 1.05, 1.5), shade(col, 0.85));
+      const w = Math.min(s[2] === 'supermarket' ? 11 : 6.2, e.l - 0.5), u = clamp(s[1], w / 2 + 0.2, e.l - w / 2 - 0.2), a = u - w / 2, c = u + w / 2, t = s[2], q = (n: number, m = 0) => r(n, e.i * 50 + k, m);
+      if (used.some(([m, n]) => c > m && a < n) || nb(f, u) > 2) return;
+      used.push([a, c]);
+      const type = goods(t), vacant = !type, g = 0.12, top1 = Math.min(3.9, y + hgt - 0.1), gl = top1 - 0.78, dw = 1.05, dl = q(40) < 0.5, d0 = dl ? a + 0.2 : c - 0.2 - dw, d1 = d0 + dw, w0 = dl ? d1 + 0.12 : a + 0.2, w1 = dl ? c - 0.2 : d0 - 0.12;
+      const frame = pick([rgb('#d8d8d4'), rgb('#33373a'), rgb('#7a4a2a'), rgb('#2f5a46'), rgb('#8a2a26')], q(41)), clad = pick([rgb('#8a8276'), rgb('#6a4436'), rgb('#b5aa94'), rgb('#4a5054'), rgb('#9a5a3a')], q(42)), keep = main.dirt; main.dirt = vacant ? 0.8 : keep * 0.45;
+      main.fbox(f, a, c, 0, top1, 0, 0.1, clad, q(43) < 0.4 ? M.brick : M.smooth, 0, clad, false); // cladding
+      const sill = [0.45, 0.62, 0.2, 0.75, 0.55, 0.62, 0.62][type]; main.fbox(f, w0 - 0.04, w1 + 0.04, 0, sill, 0.1, 0.2, shade(clad, 0.75), 0, 0, GREY, false);
+      const shut = vacant && q(44) < 0.55;
+      if (shut) { main.wall(f, w0, w1, sill, gl, 0.13, rgb('#8f9498'), M.metal, 0, 0); sign(main, f, pick(cells.graffiti, q(45)), (w0 + w1) / 2, 0.7, Math.min(2.6, w1 - w0 - 0.2), 0.14); }
+      else {
+        main.wall(f, w0, w1, sill, gl, 0.12, frame, M.shop, (type + 0.1 + q(46) * 0.75) / 8, w0); // glass with a room behind it
+        const n = Math.max(1, Math.round((w1 - w0) / 1.7)); for (let i = 0; i <= n; i++) { const m = w0 + ((w1 - w0) * i) / n; main.fbox(f, m - 0.035, m + 0.035, sill, gl, 0.1, 0.18, frame, 0, 0, frame, false); } for (const h0 of [sill, gl - 0.06]) main.fbox(f, w0, w1, h0, h0 + 0.06, 0.1, 0.18, frame, 0, 0, frame, false);
+        if (type && w1 - w0 > 1.6) for (let i = 0; i < 1 + Math.floor(q(47) * 3); i++) { const pc = cells.poster[t === 'bakery' && !i ? 2 : t === 'cafe' && !i ? 3 : [1, 4, 5, 6, 7][Math.floor(q(48, i) * 5)]]; sign(detail, f, pc, w0 + 0.45 + q(49, i) * (w1 - w0 - 0.9), sill + 0.25 + q(50, i) * 0.7, 0.42, 0.14 + i * 0.004); }
       }
-      if (open && ['convenience', 'greengrocer', 'florist'].includes(s[2])) for (let q = 0; q < 4; q++) { // crates on the pavement
-        detail.fbox(e.f, u - w / 2 + 0.2 + q * 0.75, u - w / 2 + 0.85 + q * 0.75, 0, 0.55, 0.35, 0.95, WOOD, M.boards, 0.4, pick([rgb('#c8382c'), rgb('#e0922c'), rgb('#6d9a3a'), rgb('#e8d048')], r(46, k, q)));
-      }
-      if (open && r(47, k, e.i) < 0.25) { detail.fbox(e.f, u - 0.3, u + 0.3, 0, 0.9, 1.6, 1.68, rgb('#f0ead8')); }
+      // Door: recessed, with step, handle and opening hours.
+      main.fbox(f, d0 - 0.07, d1 + 0.07, 0, gl, 0.1, 0.17, frame, 0, 0, frame, false); main.wall(f, d0, d1, g, 2.25, 0.175, frame, M.window, 0.02); main.wall(f, d0, d1, 2.32, gl - 0.06, 0.175, frame, M.carGlass); detail.fbox(f, dl ? d1 - 0.16 : d0 + 0.1, dl ? d1 - 0.1 : d0 + 0.16, 0.85, 1.35, 0.18, 0.25, GREY);
+      main.fbox(f, d0 - 0.25, d1 + 0.25, 0, g, 0.1, 0.75, rgb('#a5a197')); if (type) { sign(detail, f, cells.poster[0], (d0 + d1) / 2, 1.35, 0.26, 0.19); sign(detail, f, cells.poster[5], (d0 + d1) / 2 + 0.28, 1.45, 0.17, 0.192); }
+      // Fascia: a lit box with the name, lamps above, and a small sign facing the walkers.
+      const cs = pick(shopSigns(t), q(51)), sw = Math.min(w - 0.1, 4.6), sh = 0.68; main.fbox(f, u - sw / 2 - 0.04, u + sw / 2 + 0.04, gl + 0.03, gl + 0.07 + sh, 0.1, 0.3, vacant ? GREY : DARK, 0, 0, GREY, false);
+      { const p = (uu: number, yy: number) => f.at(uu, yy, 0.305); main.quad(p(u + sw / 2, gl + 0.05), p(u - sw / 2, gl + 0.05), p(u - sw / 2, gl + 0.05 + sh), p(u + sw / 2, gl + 0.05 + sh), WHITE, M.sign, [cs[0], cs[1], cs[2], cs[3]], vacant ? 0 : 0.8); }
+      if (type) {
+        if (q(52) < 0.5) for (const m of [-0.35, 0, 0.35]) { detail.fbox(f, u + m * sw - 0.02, u + m * sw + 0.02, gl + sh + 0.1, gl + sh + 0.14, 0.1, 0.62, DARK); detail.fbox(f, u + m * sw - 0.09, u + m * sw + 0.09, gl + sh + 0.02, gl + sh + 0.12, 0.52, 0.68, DARK); }
+        const bi = ({ pharmacy: 0, hairdresser: 1, beauty: 1, cafe: 2, restaurant: 2, bar: 2, bakery: 3, fast_food: 3, greengrocer: 4, convenience: 4, clothes: 5, shoes: 5, hardware: 6, car_parts: 6, florist: 7, alcohol: 8, wine: 8, pawnbroker: 9, optician: 10, supermarket: 11 } as Record<string, number>)[t];
+        if (bi !== undefined) { const bc = cells.blade[bi], bu = dl ? c - 0.12 : a + 0.12, y0 = gl - 0.25; detail.fbox(f, bu - 0.05, bu + 0.05, y0, y0 + 0.62, 0.32, 0.94, DARK); for (const sd of [1, -1]) { const m = bu + sd * 0.056, A = f.at(m, y0 + 0.02, sd > 0 ? 0.92 : 0.34), B = f.at(m, y0 + 0.02, sd > 0 ? 0.34 : 0.92), C = f.at(m, y0 + 0.6, sd > 0 ? 0.34 : 0.92), E = f.at(m, y0 + 0.6, sd > 0 ? 0.92 : 0.34); detail.quad(B, A, E, C, WHITE, M.sign, [bc[0], bc[1], bc[2], bc[3]], 0.9); } }
+        if (q(53) < 0.55 || t === 'greengrocer') { const col = pick([rgb('#a83232'), rgb('#2f6b45'), rgb('#d8c890'), rgb('#36558f'), rgb('#c9732a')], q(54)), n = Math.round((w1 - w0) / 0.45), dd = 1.45; for (let i = 0; i < n; i++) { const m0 = w0 + ((w1 - w0) * i) / n, m1 = w0 + ((w1 - w0) * (i + 1)) / n, cc = i % 2 ? col : rgb('#ece6d6'); detail.quad(f.at(m1, gl - 0.5, dd), f.at(m0, gl - 0.5, dd), f.at(m0, gl, 0.2), f.at(m1, gl, 0.2), cc); detail.quad(f.at(m1, gl - 0.7, dd), f.at(m0, gl - 0.7, dd), f.at(m0, gl - 0.5, dd), f.at(m1, gl - 0.5, dd), shade(cc, 0.9)); detail.quad(f.at(m0, gl - 0.52, dd), f.at(m1, gl - 0.52, dd), f.at(m1, gl - 0.02, 0.2), f.at(m0, gl - 0.02, 0.2), shade(cc, 0.6)); } }
+        if (q(55) < 0.45) acUnit(new Frame(...((): [number, number] => { const [x, , z] = f.at(0, 0, 0.1); return [x, z]; })(), f.tx, f.tz), dl ? c - 0.6 : a + 0.6, top1 + 0.02, true);
+        pavement(f, t, w0, w1, q);
+      } else sign(main, f, cells.poster[5], (d0 + d1) / 2, 1.2, 0.3, 0.19);
+      main.dirt = keep;
     });
     return used;
+  }
+
+  /** Things each trade puts out on the pavement. */
+  function pavement(f: Frame, t: string, a: number, c: number, q: (n: number, m?: number) => number) {
+    const D = detail, w = c - a, ball = (u: number, y: number, d: number, s: number, col: V3, seed: number) => { const [x, , z] = f.at(u, 0, d); D.blob(x, y, z, s, s, col, seed); }, keep = D.dirt; D.dirt = 0.15;
+    const chair = (u: number, d: number, col: V3) => { D.fbox(f, u - 0.2, u + 0.2, 0.43, 0.47, d - 0.2, d + 0.2, col); D.fbox(f, u - 0.2, u - 0.16, 0.47, 0.88, d - 0.2, d + 0.2, col); for (const m of [-0.18, 0.15]) for (const n of [-0.18, 0.15]) D.fbox(f, u + m, u + m + 0.03, 0, 0.43, d + n, d + n + 0.03, GREY); };
+    if (['convenience', 'greengrocer', 'supermarket'].includes(t)) {
+      const n = Math.min(t === 'greengrocer' ? 8 : 4, Math.floor(w / 0.62)); for (let i = 0; i < n; i++) for (let j = 0; j < 2; j++) { const u = a + 0.05 + i * 0.62, y = j ? 0.62 : 0.32, d = j ? 0.24 : 0.68; D.fbox(f, u, u + 0.56, y - (j ? 0.62 : 0.32), y - 0.02, d, d + 0.4, rgb('#6a4c30'), M.boards, 0.3); D.fbox(f, u, u + 0.56, y, y + 0.17, d, d + 0.42, WOOD, M.boards, 0.5); const col = pick([rgb('#c8382c'), rgb('#e0922c'), rgb('#6d9a3a'), rgb('#e8d048'), rgb('#7a3a6a'), rgb('#d8c49a')], q(60, i * 2 + j)); for (let m = 0; m < 6; m++) ball(u + 0.1 + (m % 3) * 0.18, y + 0.19, d + 0.12 + Math.floor(m / 3) * 0.18, 0.09, shade(col, 0.88 + q(61, m) * 0.24), m); }
+      if (t !== 'greengrocer') { const u = c - 0.75; D.fbox(f, u, u + 0.7, 0, 0.82, 0.24, 0.84, rgb('#f0f2f4'), 0, 0, rgb('#a8c8dc')); D.fbox(f, u + 0.05, u + 0.65, 0.25, 0.62, 0.84, 0.85, rgb('#2a6ab0')); }
+    } else if (['cafe', 'restaurant', 'bar', 'pub', 'fast_food', 'bakery'].includes(t)) {
+      const n = Math.max(1, Math.min(3, Math.floor(w / 1.7))), col = pick([rgb('#a83232'), rgb('#2f6b45'), rgb('#d8c890'), rgb('#4a3a30')], q(62)); for (let i = 0; i < n; i++) { const u = a + 0.85 + i * 1.7, d = 1.5; D.fbox(f, u - 0.33, u + 0.33, 0.7, 0.74, d - 0.33, d + 0.33, rgb('#d8d4c8')); D.fbox(f, u - 0.03, u + 0.03, 0, 0.7, d - 0.03, d + 0.03, GREY); D.fbox(f, u - 0.06, u - 0.01, 0.74, 0.83, d, d + 0.05, WHITE); chair(u - 0.62, d, col); const [x, , z] = f.at(u + 0.62, 0, d), g = new Frame(x, z, -f.tx, -f.tz); D.fbox(g, -0.2, 0.2, 0.43, 0.47, -0.2, 0.2, col); D.fbox(g, -0.2, -0.16, 0.47, 0.88, -0.2, 0.2, col); for (const m of [-0.18, 0.15]) D.fbox(g, m, m + 0.03, 0, 0.43, -0.15, -0.12, GREY); if (q(63, i) < 0.6) { const [px, , pz] = f.at(u, 0, d), R = 1.15; D.rod([px, 0, pz], [px, 2.35, pz], 0.025, 0.025, GREY, 5); for (let m = 0; m < 8; m++) { const s0 = (m / 8) * 6.2832, s1 = ((m + 1) / 8) * 6.2832, A: V3 = [px + Math.cos(s0) * R, 2.05, pz + Math.sin(s0) * R], B: V3 = [px + Math.cos(s1) * R, 2.05, pz + Math.sin(s1) * R], cc = m % 2 ? col : rgb('#efe9da'); D.tri(A, [px, 2.42, pz], B, cc); D.tri(B, [px, 2.4, pz], A, shade(cc, 0.6)); } } }
+    } else if (t === 'florist') for (let i = 0; i < Math.min(9, w / 0.4); i++) { const u = a + 0.25 + i * 0.4, d = 0.4 + (i % 2) * 0.35, [x, , z] = f.at(u, 0, d); D.rod([x, 0, z], [x, 0.32, z], 0.1, 0.14, rgb('#4a5a5a'), 7); ball(u, 0.45, d, 0.17, rgb('#4f7f3a'), i); for (let m = 0; m < 5; m++) ball(u + (q(64, i * 5 + m) - 0.5) * 0.26, 0.56 + q(65, m) * 0.1, d + (q(66, i + m) - 0.5) * 0.26, 0.055, pick([rgb('#d83a5a'), rgb('#f2c832'), rgb('#f4f0ea'), rgb('#b45ac0'), rgb('#e8702a')], q(67, i)), m); }
+    else if (t === 'car_parts' || t === 'car_repair') for (let i = 0; i < 3; i++) for (let j = 0; j < 2 + Math.floor(q(68, i) * 3); j++) { const [x, , z] = f.at(a + 0.45 + i * 0.75, 0, 0.6), y = j * 0.2; D.rod([x, y, z], [x, y + 0.19, z], 0.33, 0.33, rgb('#1c1c1d'), 12, 0, rgb('#1c1c1d')); }
+    else if (t === 'clothes' || t === 'second_hand') { const u = a + 0.2, d = 0.7; for (const m of [0, 1.5]) D.fbox(f, u + m, u + m + 0.03, 0, 1.55, d, d + 0.03, GREY); D.fbox(f, u, u + 1.53, 1.53, 1.56, d, d + 0.03, GREY); for (let i = 0; i < 13; i++) D.fbox(f, u + 0.07 + i * 0.108, u + 0.12 + i * 0.108, 0.62 + q(69, i) * 0.25, 1.5, d - 0.2, d + 0.22, pick(CLOTH, q(70, i))); }
+    if (q(71) < 0.45) { const u = t === 'florist' ? c + 0.15 : (a + c) / 2 + w * 0.3, pc = cells.poster[Math.floor(q(72) * 8)]; for (const sd of [1, -1]) { const A = f.at(u + 0.28, 0, 2.1 + sd * 0.2), B = f.at(u - 0.28, 0, 2.1 + sd * 0.2), C = f.at(u - 0.28, 0.85, 2.1 + sd * 0.02), E = f.at(u + 0.28, 0.85, 2.1 + sd * 0.02); sd > 0 ? D.quad(A, B, C, E, WHITE, M.sign, [pc[0], pc[1], pc[2], pc[3]]) : D.quad(B, A, E, C, WHITE, M.sign, [pc[0], pc[1], pc[2], pc[3]]); } }
+    D.dirt = keep;
   }
 
   function acUnit(f: Frame, u: number, y: number, rusty: boolean) {
@@ -272,6 +300,52 @@ export function buildBuilding(def: BuildingDef, b: BState, occ: Occupancy, self:
       if (e.l > 3) sign(detail, e.f, cells[r(10) < 0.6 ? 'forsale' : 'danger'][0], e.l / 2, 1.5, 1.7, 0.3);
       if (r(11) < 0.7) sign(main, e.f, pick(cells.graffiti, r(12)), e.l / 2, 0.3, Math.min(2.4, e.l - 0.4), 0.27);
     }
+    if (def.yard) yard(def.yard, ruin && !b.clean, door);
+  }
+
+  /** The plot: fence, gate, path, vegetables, vines, and forty years of things that might still be useful. */
+  function yard(Y: Yard, wild: boolean, door: Edge) {
+    const f = new Frame(Y.x, Y.z, Math.cos(Y.a), Math.sin(Y.a)), [u0, u1, d0, d1] = Y.r, B = detail, w0 = u0 + Y.add[0], w1 = u1 - Y.add[1], e0 = d0 + Y.add[2], e1 = d1 - Y.add[3];
+    B.dirt = main.dirt = wild ? 0.9 : grime * 0.5;
+    main.quad(f.at(u1, 0.035, d1), f.at(u0, 0.035, d1), f.at(u0, 0.035, d0), f.at(u1, 0.035, d0), wild ? rgb('#76805a') : rgb('#8a9a5e'), M.yard, [0, 0, 1, 1], wild ? 0.95 : r(130) * 0.6);
+    // Fence on all four sides, leaving the gate open.
+    const style = Math.floor(r(131) * 5), fc = pick([rgb('#4a6a52'), rgb('#6a4a34'), rgb('#7a8086'), rgb('#5a6f86'), rgb('#8a3f34')], r(132)), gateW = 1.25;
+    const side = (p: V3, q: V3, gate: boolean) => {
+      const l = Math.hypot(q[0] - p[0], q[2] - p[2]), g = new Frame(p[0], p[2], (q[0] - p[0]) / l, (q[2] - p[2]) / l), n = Math.max(1, Math.round(l / 2.2)), gm = l / 2, runs: [number, number][] = gate && l > 2.6 ? [[0, gm - gateW / 2], [gm + gateW / 2, l]] : [[0, l]];
+      for (let i = 0; i <= n; i++) { const u = (i / n) * l; if (gate && Math.abs(u - gm) < gateW / 2 + 0.05) continue; B.fbox(g, u - 0.035, u + 0.035, 0, style === 2 ? 1.75 : 1.6, -0.035, 0.035, style === 3 ? rgb('#a5a197') : shade(fc, 0.8)); }
+      for (const [a, c] of runs) for (let u = a; u < c - 0.05; u += 2.2) {
+        const v = Math.min(c, u + 2.2); if (wild && h(id, 133, Math.round(u * 10), Math.round(p[0])) < 0.22) continue; // missing panel
+        const both = (y0: number, y1: number, col: V3, mat: number) => { B.wall(g, u, v, y0, y1, 0.012, col, mat, 0.4, 0); const k = new Frame(...((): [number, number] => { const [x, , z] = g.at(0, 0, 0); return [x, z]; })(), g.tx, g.tz); B.quad(k.at(u, y0, -0.012), k.at(v, y0, -0.012), k.at(v, y1, -0.012), k.at(u, y1, -0.012), col, mat, [u, y0, v, y1], 0.4); };
+        if (style === 0) { both(0.08, 1.45, rgb('#8d9290'), M.mesh); B.fbox(g, u, v, 1.43, 1.46, -0.012, 0.012, GREY); }
+        else if (style === 1) { for (let m = u + 0.06; m < v - 0.05; m += 0.17) B.fbox(g, m, m + 0.11, 0.05, 1.25 + h(id, 134, Math.round(m * 9)) * 0.12, 0, 0.025, WOOD, M.boards, h(id, Math.round(m * 9))); for (const y of [0.35, 1]) B.fbox(g, u, v, y, y + 0.07, -0.04, 0, WOOD); }
+        else if (style === 2) both(0.02, 1.7, pick([rgb('#7f8b8c'), rgb('#5f7f6f'), rgb('#8a5a44')], r(135)), M.metal);
+        else if (style === 3) { B.fbox(g, u, v, 0, 0.6, -0.1, 0.1, rgb('#b5ad9c'), M.plaster, 0, rgb('#a5a197')); for (let m = u + 0.1; m < v; m += 0.15) B.fbox(g, m, m + 0.02, 0.6, 1.45, -0.01, 0.01, DARK); B.fbox(g, u, v, 1.42, 1.46, -0.015, 0.015, DARK); }
+        else { B.fbox(g, u, v, 0, 0.35, -0.08, 0.08, rgb('#a5a197')); for (let y = 0.45; y < 1.4; y += 0.24) B.fbox(g, u, v, y, y + 0.16, -0.012, 0.012, fc, M.boards, 0.6); }
+      }
+      if (gate && l > 2.6) { const [x, , z] = g.at(gm - gateW / 2, 0, 0), k = new Frame(x, z, g.tx * 0.35 - g.tz * 0.94, g.tz * 0.35 + g.tx * 0.94); for (const s of [0, 1]) B.fbox(k, 0, gateW - 0.05, 0.1 + s * 1.3, 0.16 + s * 1.3, -0.02, 0.02, fc); for (let m = 0; m < gateW; m += 0.13) B.fbox(k, m, m + 0.025, 0.1, 1.5, -0.012, 0.012, fc); for (const s of [-1, 1]) B.fbox(g, gm + s * (gateW / 2 + 0.08) - 0.08, gm + s * (gateW / 2 + 0.08) + 0.08, 0, 1.75, -0.08, 0.08, rgb('#b5ad9c')); }
+    };
+    const P: V3[] = [f.at(u0, 0, d0), f.at(u1, 0, d0), f.at(u1, 0, d1), f.at(u0, 0, d1)], S: [V3, V3][] = [[P[3], P[0]], [P[1], P[2]], [P[0], P[1]], [P[2], P[3]]];
+    S.forEach(([p, q], s) => { if (Y.add[s] >= 0.5) side(p, q, s === Y.gate); });
+    { const s = Y.gate, a = s < 2 ? [s ? u1 : u0, (d0 + d1) / 2] : [(u0 + u1) / 2, s === 3 ? d1 : d0], A = f.at(a[0], 0, a[1]), D0 = door.f.at(door.l / Math.max(1, Math.floor(door.l / 2.7)) / 2, 0, 0.6), l = Math.hypot(D0[0] - A[0], D0[2] - A[2]); if (l > 1) { const g = new Frame(A[0], A[2], (D0[0] - A[0]) / l, (D0[2] - A[2]) / l); for (let u = 0; u < l; u += 0.62) B.fbox(g, u, u + 0.55, 0.03, 0.07, -0.38, 0.38, rgb('#a8a498')); } }
+    // Fill each side of the house that has room.
+    const zones: [number, number, number, number][] = [[u0, w0, d0, d1], [w1, u1, d0, d1], [w0, w1, d0, e0], [w0, w1, e1, d1]];
+    zones.forEach(([a, c, m, n], zi) => {
+      const w = c - a, d = n - m; if (Math.min(w, d) < 1.5) return; const R = (q: number, i = 0) => r(140 + q, zi, i), gate = zi === Y.gate, pt = (u: number, v: number) => f.at(a + u * w, 0, m + v * d), clear = (x: number, z: number) => { const i = occ.at(x, z); return i < 0; };
+      if (wild) { for (let i = 0; i < (w * d) / 2.2; i++) { const [x, , z] = pt(R(1, i), R(2, i)); if (clear(x, z)) B.blob(x, 0.25, z, 0.3 + R(3, i) * 0.5, 0.35 + R(4, i) * 0.8, shade(rgb('#5f7a3c'), 0.8 + R(5, i) * 0.4), i); } const [x, , z] = pt(0.5, 0.3); if (clear(x, z) && R(6) < 0.6) { B.box(x, 0, z, 0.7, 1.5, 0.65, rgb('#d8d6cc'), 0, R(7) * 3); B.box(x + 0.9, 0, z + 0.3, 1.2, 0.35, 0.8, WOOD, M.boards, R(8) * 3); } return; }
+      const along = w > d, L = along ? w : d, T = along ? d : w, at = (u: number, v: number) => (along ? pt(u / L, v / T) : pt(v / T, u / L)), rot = Math.atan2(-(along ? f.tz : -f.tx), along ? f.tx : f.tz), k = R(9);
+      const from = gate ? L * 0.62 : 0.4, to = L - 0.4;
+      if (k < 0.5 && T > 1.8) for (let v = 0.55; v < T - 0.4; v += 0.72) { // vegetable rows
+        const kind = Math.floor(R(10, Math.round(v * 3)) * 4), A = at(from, v), C = at(to, v); if (to - from < 1) break; const l = to - from, g = new Frame(A[0], A[2], (C[0] - A[0]) / l, (C[2] - A[2]) / l); B.fbox(g, 0, l, 0.03, 0.12, -0.2, 0.2, rgb('#5a4430'));
+        for (let u = 0.2; u < l; u += kind === 0 ? 0.55 : 0.36) { const [x, , z] = g.at(u, 0, 0), s = Math.round(u * 7 + v * 50); if (kind === 0) { B.rod([x, 0, z], [x, 1.25, z], 0.012, 0.012, WOOD, 3); B.blob(x, 0.6, z, 0.17, 0.5, rgb('#4f7f3a'), s); for (let i = 0; i < 3; i++) B.blob(x + (R(11, s + i) - 0.5) * 0.3, 0.35 + i * 0.22, z + (R(12, s + i) - 0.5) * 0.3, 0.045, 0.045, rgb('#cf3a28'), i); } else B.blob(x, 0.18, z, kind === 1 ? 0.17 : 0.11, kind === 3 ? 0.24 : 0.13, kind === 1 ? rgb('#8fb06a') : rgb('#5a8a3c'), s); }
+      } else if (k < 0.75 && T > 2) { // asma: the vine over a table
+        const pl = Math.min(3.6, to - from), pw = Math.min(T - 0.5, 2.6); for (const u of [0, pl]) for (const v of [0.3, 0.3 + pw]) { const [x, , z] = at(from + u, v); B.rod([x, 0, z], [x, 2.3, z], 0.035, 0.035, rgb('#5a6b5a'), 5); } for (let i = 0; i < 16; i++) { const [x, , z] = at(from + R(13, i) * pl, 0.3 + R(14, i) * pw); B.blob(x, 2.35, z, 0.5, 0.16, shade(rgb('#5f8a3a'), 0.85 + R(15, i) * 0.35), i); if (i % 3 === 0) B.blob(x, 2.12, z, 0.07, 0.14, rgb('#5a2a4a'), i); } const [x, , z] = at(from + pl / 2, 0.3 + pw / 2); B.box(x, 0.68, z, 1.4, 0.05, 0.75, WHITE, 0, rot); B.box(x, 0, z, 0.1, 0.68, 0.5, WOOD, 0, rot); const f2 = new Frame(x, z, Math.cos(rot), -Math.sin(rot)); for (const s of [-1, 1]) B.fbox(f2, -0.7, 0.7, 0.4, 0.45, s * 0.62 - 0.14, s * 0.62 + 0.14, WOOD, M.boards, 0.2);
+      }
+      const [tx, , tz] = at(to - 0.7, T * 0.55); if (R(16) < 0.55 && clear(tx, tz)) { B.rod([tx, 0, tz], [tx, 1.5, tz], 0.07, 0.05, rgb('#6a5242'), 5); for (let i = 0; i < 4; i++) B.blob(tx + (R(17, i) - 0.5) * 1, 1.9 + R(18, i) * 0.6, tz + (R(19, i) - 0.5) * 1, 0.75, 0.6, rgb(i % 2 ? '#7fa04a' : '#66883e'), i); const fr = pick([rgb('#d8402e'), rgb('#e8a03a'), rgb('#5a2a5a')], R(20)); for (let i = 0; i < 12; i++) B.blob(tx + (R(21, i) - 0.5) * 1.7, 1.6 + R(22, i) * 0.9, tz + (R(23, i) - 0.5) * 1.7, 0.06, 0.06, fr, i); }
+      if (R(24) < 0.5 && T > 1.9 && !gate) { const [x, , z] = at(1, T - 1); if (clear(x, z) && !occ.near(x, z, 1)) { B.box(x, 0, z, 1.7, 1.9, 1.4, pick([WOOD, rgb('#7f8b8c'), rgb('#8a7a5c')], R(25)), R(25) < 0.5 ? M.boards : M.metal, rot, 0.3); B.box(x, 1.9, z, 1.95, 0.08, 1.65, rgb('#8a8a86'), M.metal, rot); } }
+      if (R(26) < 0.5) { const [x, , z] = at(to - 0.5, 0.5); if (clear(x, z)) B.rod([x, 0, z], [x, 0.9, z], 0.3, 0.3, pick([rgb('#2f5f9a'), rgb('#7a4030')], R(27)), 9, 0, rgb('#2a3a42')); }
+      if (R(28) < 0.4) for (let i = 0; i < 14; i++) { const [x, , z] = at(from + 0.2 + (i % 5) * 0.2, 0.15); if (!clear(x, z)) break; B.box(x, Math.floor(i / 5) * 0.2, z, 0.18, 0.18, 0.5, rgb('#a07a4e'), 0, rot); }
+    });
+    B.dirt = main.dirt = grime;
   }
 
   function garage() {
@@ -294,11 +368,11 @@ export function buildBuilding(def: BuildingDef, b: BState, occ: Occupancy, self:
       for (let k = 0; k < n; k++) for (let fl = 0; fl < b.lv; fl++) {
         const u = (k + 0.5) * (l / n), y = y0 + fl * fh; if (nb(f, u) > y + 1 || (fl === 0 && shops.some(([a, c]) => u + 1.6 > a && u - 1.6 < c))) continue;
         if (ind && fl === 0 && r(3, k, e.i) < 0.16) { main.wall(f, u - 1.5, u + 1.5, 0.05, 3.3, 0.05, pick(DOORS, r(4, k)), M.metal, 0, 0); continue; }
-        if (retail && fl === 0 && r(5, k, e.i) < 0.55) main.wall(f, u - 1.5, u + 1.5, 0.4, 2.9, 0.05, DARK, M.shop, r(6, k, e.i) < 0.6 ? 0.6 : 0);
-        else if (!ind || r(7, e.i) < 0.7) main.wall(f, u - 1.05, u + 1.05, y + (ind ? 2 : 1), y + (ind ? 3.4 : 2.8), 0.05, ind || r(8) < 0.4 ? rgb('#6a6c68') : WHITE, M.window, r(9, e.i * 100 + k, fl));
+        if (!ind || r(7, e.i) < 0.7) main.wall(f, u - 1.05, u + 1.05, y + (ind ? 2 : 1), y + (ind ? 3.4 : 2.8), 0.05, ind || r(8) < 0.4 ? rgb('#6a6c68') : WHITE, M.window, r(9, e.i * 100 + k, fl));
       }
       if (l > 5 && r(10, e.i) < grime * 0.8 && nb(f, l / 2) < 1) sign(main, f, pick(cells.graffiti, r(11, e.i)), 1.6 + r(12, e.i) * (l - 3.2), 0.3, 2.9, 0.08);
     }
+    if (retail) { const band = pick([rgb('#8a3a2e'), rgb('#3a5f78'), rgb('#4a6a4a'), rgb('#b8863a'), rgb('#6a625a')], r(13)); for (const e of edges) { main.fbox(e.f, 0, e.l, top - 0.55, top + 0.12, 0, 0.16, band, M.smooth, 0, shade(band, 0.8), false); if ((def.shops ?? []).some((q) => q[0] === e.i)) main.fbox(e.f, 0, e.l, top - 0.62, top - 0.55, 0, 0.9, rgb('#c9c5bb'), 0, 0, GREY, false); } }
     roofStuff(ind ? rgb('#7d7a74') : rgb('#86827a'));
   }
 

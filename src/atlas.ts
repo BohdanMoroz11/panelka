@@ -15,11 +15,14 @@ const SHOP: Record<string, [string, string, string][]> = {
   car_parts: [['АВТОЧАСТИ', '#143a7b', '#ffd400'], ['ГУМИ • МАСЛА', '#ffd400', '#111']],
   alcohol: [['АЛКОХОЛ • ЦИГАРИ', '#681c1c', '#ffe9b0'], ['ВИНО И РАКИЯ', '#3e1020', '#e9cf9b']],
   food: [['БАНИЦИ • БОЗА', '#e57a17', '#fff'], ['ДЮНЕР', '#c4211b', '#ffe14d'], ['КАФЕ', '#4a2f20', '#f0dcc0'], ['БИРАРИЯ', '#14532d', '#ffe9b0'], ['ПИЦА НА ПАРЧЕ', '#d43a1a', '#fff']],
+  bakery: [['БАНИЦИ • БОЗА', '#e57a17', '#fff'], ['ПЕКАРНА', '#7a4a22', '#ffe9b0'], ['ХЛЯБ И ЗАКУСКИ', '#f0d9a8', '#7a2a12']],
+  greengrocer: [['ПЛОД И ЗЕЛЕНЧУК', '#2f7d32', '#fff'], ['ПЛОДОВЕ • ЯДКИ', '#e8b600', '#1d4a22']], florist: [['ЦВЕТЯ', '#e9f3e3', '#b0205c'], ['ЦВЕТАРНИЦА', '#b0205c', '#fff']],
+  hardware: [['ЖЕЛЕЗАРИЯ', '#5c6670', '#fff'], ['ИНСТРУМЕНТИ • БОИ', '#e07a1a', '#111']], pawnbroker: [['ЗАЛОЖНА КЪЩА', '#ffd800', '#b3261e']], optician: [['ОПТИКА', '#e8f3f8', '#1a5b83']], pet: [['ЗООМАГАЗИН', '#3b8a3e', '#fff']], tailor: [['ШИВАШКО АТЕЛИЕ', '#e8e2d4', '#5b2a2a']],
   dentist: [['СТОМАТОЛОГ', '#e8f3f8', '#1a5b83']],
   other: [['КЛЮЧАРСКО АТЕЛИЕ', '#d9c48f', '#222'], ['КОПИРНИ УСЛУГИ', '#2a4d8f', '#fff'], ['ЗАЛОЖНА КЪЩА', '#ffd800', '#b3261e'], ['ШИВАШКО АТЕЛИЕ', '#e8e2d4', '#5b2a2a'], ['ЦВЕТЯ', '#e9f3e3', '#b0205c'], ['ТОТО', '#d11f2e', '#fff'], ['ЖЕЛЕЗАРИЯ', '#5c6670', '#fff'], ['ЗООМАГАЗИН', '#3b8a3e', '#fff']],
   vacant: [['ПОД НАЕМ', '#d8d2c0', '#b3261e'], ['ДАВА СЕ ПОД НАЕМ', '#efe9d8', '#222'], ['ПРОДАВА СЕ', '#e4d9b8', '#a02020']],
 };
-const ALIAS: Record<string, string> = { fast_food: 'food', cafe: 'food', restaurant: 'food', bar: 'food', pub: 'food', bakery: 'food', greengrocer: 'convenience', car_repair: 'car_parts', shoes: 'clothes', cosmetics: 'beauty', wine: 'alcohol' };
+const ALIAS: Record<string, string> = { fast_food: 'food', restaurant: 'food', bar: 'food', pub: 'food', bakery: 'bakery', florist: 'florist', flowers: 'florist', cafe: 'food', hardware: 'hardware', pawnbroker: 'pawnbroker', optician: 'optician', pet: 'pet', tailor: 'tailor', greengrocer: 'greengrocer', car_repair: 'car_parts', shoes: 'clothes', cosmetics: 'beauty', wine: 'alcohol' };
 export const shopSigns = (t: string): Cell[] => cells[ALIAS[t] ?? t] ?? cells.other;
 const TAGS = ['ЦСКА', 'ЛЕВСКИ', 'Обичам те Мими', 'БАНИШОРА', 'СФ 1887', 'KEIN', 'ОСТАВКА', 'Ники + Ели', 'PANEL BOYZ', '1948'];
 
@@ -56,6 +59,10 @@ export function makeAtlas(): THREE.CanvasTexture {
     else { g.font = 'bold 14px Arial'; g.textAlign = 'center'; g.fillText(['', 'КУПУВАМ', '', 'ВиК', '', 'РЕМОНТ', '', 'ИЗВОЗВАМ'][i], w / 2, 24, w - 8); }
     g.fillStyle = '#555'; for (let l = 0; l < 6; l++) g.fillRect(9, 57 + l * 5.5, w - 18 - ((l * 7) % 13), 2);
   });
+  x = 0; y += 128;
+  [['✚', '#0b8a4a', '#fff'], ['✂', '#222', '#f2d16b'], ['☕', '#5a3522', '#f5e6cf'], ['🥖', '#e08a2a', '#fff'], ['🍎', '#fff', '#222'], ['👕', '#2a4d8f', '#fff'], ['🔧', '#5c6670', '#fff'], ['💐', '#e9f3e3', '#222'], ['🍷', '#5a1524', '#fff'], ['€', '#ffd800', '#b3261e'], ['👓', '#e8f3f8', '#1a5b83'], ['🛒', '#c8102e', '#fff']].forEach(([s, bg, fg]) => cell('blade', 96, 96, (w, hh) => { g.fillStyle = bg; g.fillRect(0, 0, w, hh); g.strokeStyle = 'rgba(0,0,0,.4)'; g.lineWidth = 5; g.strokeRect(2, 2, w - 4, hh - 4); g.fillStyle = fg; g.font = '58px "Apple Color Emoji", "Segoe UI Emoji", Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, w / 2, hh * 0.54); }));
+  [['ОТВОРЕНО', '#1d7a4a', '#fff'], ['-50%', '#d8231f', '#ffe14d'], ['ПРЯСНА БАНИЦА', '#f6d36b', '#7a2a12'], ['КАФЕ 0.90€', '#3e2618', '#f0dcc0'], ['НОВА СТОКА', '#fff', '#c4211b'], ['РАБОТНО ВРЕМЕ 9-19', '#f4f1e8', '#222'], ['ТЪРСИМ ПРОДАВАЧ', '#fff9d8', '#1c3f94'], ['РАЗПРОДАЖБА', '#ffd800', '#111'], ['РАЗПИСАНИЕ 6 7 11 77', '#f4f1e8', '#1a4a8a'], ['ТЕАТЪР 21 МАЙ', '#5a1a3a', '#f2d9a0']].forEach(([s, bg, fg]) => cell('poster', 96, 128, (w, hh) => { g.fillStyle = bg; g.fillRect(0, 0, w, hh); const L = s.split(' '); L.forEach((q, i) => { g.save(); g.translate(0, (hh / (L.length + 1)) * (i + 1) - 24); text(q, w, 48, 'bold $px "Arial Narrow", Arial', fg); g.restore(); }); }));
+  x = 0; y += 128;
   [['КЪЩА ЗА РЕМОНТ', 'ПРОДАВА СЕ'], ['ВНИМАНИЕ!', 'ОПАСНА СГРАДА'], ['СТРОИТЕЛЕН ОБЕКТ', 'ВХОД ЗАБРАНЕН'], ['ОБНОВЯВАНЕ', 'НА СГРАДАТА']].forEach(([a, b], i) =>
     cell(['forsale', 'danger', 'siteboard', 'renoboard'][i], 256, 128, (w, hh) => { g.fillStyle = ['#ffe14d', '#fff', '#1d4e9e', '#1d7a4a'][i]; g.fillRect(0, 0, w, hh); const f = ['#b3261e', '#c4211b', '#fff', '#fff'][i]; text(a, w, hh / 2, 'bold $px Arial', f); g.translate(0, hh / 2 - 6); text(b, w, hh / 2, 'bold $px Arial', f); }));
   const t = new THREE.CanvasTexture(cv);

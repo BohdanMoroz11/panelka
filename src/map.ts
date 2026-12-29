@@ -1,12 +1,15 @@
 export type P = [number, number];
 export type Kind = 'panel' | 'brick' | 'newb' | 'house' | 'garage' | 'retail' | 'public' | 'industrial' | 'church' | 'site';
-export interface BuildingDef { id: number; k: Kind; lv: number; p: P[]; addr?: string; series?: string; shops?: [number, number, string][] }
-export interface Road { n: number[]; p: P[]; c: number; w: number; ow?: 1; sett?: 1; name?: string; en?: string }
+export type Surf = 'asphalt' | 'sett' | 'concrete' | 'dirt' | 'tiles';
+/** Plot around a house in its own axes: r = [u0,u1,d0,d1], add = how far each side reaches past the walls, gate = side with the gate. */
+export interface Yard { x: number; z: number; a: number; r: [number, number, number, number]; add: number[]; gate: number }
+export interface BuildingDef { id: number; k: Kind; lv: number; p: P[]; addr?: string; series?: string; yard?: Yard; shops?: [number, number, string][] }
+export interface Road { n: number[]; p: P[]; c: number; w: number; ow?: 1; s?: Surf; q?: number; aisle?: 1; depot?: 1; name?: string; en?: string }
 export interface BinDef { x: number; z: number; rot: number; main: 0 | 1; street: string }
 export interface CityMap {
-  name: string; buildings: BuildingDef[]; roads: Road[]; foot: { n: number[]; p: P[]; w: number; steps?: 1 }[];
-  tram: { n: number[]; p: P[] }[]; rail: { p: P[] }[]; areas: { a: 'grass' | 'play' | 'concrete'; p: P[] }[];
-  trees: P[]; bins: BinDef[]; lamps: P[]; benches: P[]; crossings: P[]; stops: P[];
+  name: string; buildings: BuildingDef[]; roads: Road[]; foot: { n: number[]; p: P[]; w: number; steps?: 1; s?: Surf; x?: 1 }[];
+  tram: { n: number[]; p: P[] }[]; rail: { p: P[] }[]; areas: { a: 'grass' | 'play' | 'concrete' | 'lot'; p: P[] }[];
+  trees: P[]; bins: BinDef[]; lamps: P[]; benches: P[]; crossings: P[]; stops: { x: number; z: number; rot: number; tram?: 1 }[]; fences: { t: 'concrete' | 'school' | 'kindergarten'; p: P[]; depot?: 1 }[];
 }
 export const HALF = 512;
 export const centroid = (p: P[]): P => [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length];

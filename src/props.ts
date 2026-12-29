@@ -7,6 +7,8 @@ import { HALF, type CityMap, type Occupancy, type P } from './map.ts';
 import { cellOf, type BinState, type Sim } from './sim.ts';
 import type { Ground } from './ground.ts';
 import { U, NOISE } from './material.ts';
+import type { Surface } from './surface.ts';
+import { CAR_TYPES, carColor, carGeometry, carType, trolleybus } from './models.ts';
 
 const DARK = rgb('#33363a'), GREY = rgb('#8f9192'), WOOD = rgb('#7d5f3f');
 
@@ -45,13 +47,13 @@ export function furniture(map: CityMap, occ: Occupancy, lamps: P[], gr: Ground):
     if (h(x, z, 5) < 0.35) { const c = cells.paper[Math.floor(h(x, z) * 8)], s = 0.13; b.quad([x + s, 1.3, z + 0.12], [x + s, 1.3, z - 0.12], [x + s, 1.65, z - 0.12], [x + s, 1.65, z + 0.12], WOOD, M.sign, [c[0], c[1], c[2], c[3]]); }
   }
   const bench = (x: number, z: number, rot: number) => { b.box(x, 0.42, z, 1.7, 0.07, 0.42, WOOD, M.boards, rot, 0.2); for (const s of [-0.7, 0.7]) b.box(x + Math.cos(rot) * s, 0, z - Math.sin(rot) * s, 0.12, 0.42, 0.42, GREY, 0, rot); const f = new Frame(x, z, Math.cos(rot), -Math.sin(rot)); b.fbox(f, -0.85, 0.85, 0.62, 0.92, -0.24, -0.18, WOOD, M.boards, 0.6); };
-  for (const [x, z] of map.benches) if (inMap(x, z)) bench(x, z, h(x, z) * 6);
-  for (const [x, z] of map.stops) if (inMap(x, z) && !occ.near(x, z, 2)) { // shelter
-    let a = 0; for (let k = 0; k < 8; k++) if (gr.kind(x + Math.cos(k * 0.785) * 4, z + Math.sin(k * 0.785) * 4).road) { a = k * 0.785; break; }
-    const f = new Frame(x, z, -Math.sin(a), Math.cos(a)); // d axis faces the road
-    b.fbox(f, -2, 2, 2.35, 2.45, -0.8, 0.9, rgb('#3f5a4a')); for (const u of [-1.95, 1.9]) b.fbox(f, u, u + 0.06, 0, 2.35, -0.75, -0.69, DARK);
-    b.fbox(f, -1.9, 1.9, 0.5, 2.1, -0.76, -0.73, rgb('#a9c4cc')); b.fbox(f, -1.4, 1.4, 0.42, 0.5, -0.65, -0.25, WOOD, M.boards);
-    b.fbox(f, 2.3, 2.36, 0, 2.9, 0.6, 0.66, DARK); b.fbox(f, 2.05, 2.6, 2.4, 2.95, 0.6, 0.65, rgb('#e8c22c'));
+  for (const [x, z] of map.benches) if (inMap(x, z) && !gr.kind(x, z).road) bench(x, z, h(x, z) * 6);
+  for (const o of map.stops) if (inMap(o.x, o.z)) { // shelter on the pavement, open side to the road or track
+    const f = new Frame(o.x, o.z, -Math.cos(o.rot), Math.sin(o.rot)), G = rgb('#a9c4cc');
+    b.fbox(f, -2, 2, 2.35, 2.45, -0.85, 0.75, rgb('#3f5a4a')); for (const u of [-1.95, 1.9]) { b.fbox(f, u, u + 0.06, 0, 2.35, -0.78, -0.72, DARK); b.fbox(f, u, u + 0.06, 0, 2.35, 0.4, 0.46, DARK); }
+    b.fbox(f, -1.9, 1.9, 0.5, 2.1, -0.77, -0.74, G, M.glass); b.fbox(f, -1.4, 1.1, 0.42, 0.48, -0.66, -0.28, WOOD, M.boards); for (const u of [-1.2, 0.85]) b.fbox(f, u, u + 0.06, 0, 0.42, -0.6, -0.34, DARK);
+    const c = cells.poster[8], d = cells.poster[9]; b.quad(f.at(1.75, 0.95, -0.72), f.at(1.25, 0.95, -0.72), f.at(1.25, 1.6, -0.72), f.at(1.75, 1.6, -0.72), GREY, M.sign, [c[0], c[1], c[2], c[3]], 0.5); b.quad(f.at(-1.89, 0.7, 0.3), f.at(-1.89, 0.7, -0.6), f.at(-1.89, 1.9, -0.6), f.at(-1.89, 1.9, 0.3), GREY, M.sign, [d[0], d[1], d[2], d[3]], 0.6);
+    b.fbox(f, 2.3, 2.36, 0, 2.9, 0.55, 0.61, DARK); b.fbox(f, 2.05, 2.6, 2.4, 2.95, 0.55, 0.6, o.tram ? rgb('#c43a2a') : rgb('#e8c22c')); b.fbox(f, -2.6, -2.25, 0, 0.85, -0.6, -0.25, rgb('#5a6b5a'), M.bars);
   }
   // Playgrounds and yard gear between the blocks: carpet-beating frames, swings, climbing domes.
   for (const a of map.areas) if (a.a === 'play') { const x = a.p.reduce((s, q) => s + q[0], 0) / a.p.length, z = a.p.reduce((s, q) => s + q[1], 0) / a.p.length; if (inMap(x, z) && !occ.near(x, z, 4)) playground(b, x, z); }
@@ -95,13 +97,14 @@ export function wires(map: CityMap, occ: Occupancy, lamps: P[], poles: Builder):
 
 const UT = { uLeaf: { value: 1 }, uAutumn: { value: 0 } };
 export const seasonUniforms = UT;
-export function trees(map: CityMap, occ: Occupancy, gr: Ground): THREE.Object3D {
+export function trees(map: CityMap, occ: Occupancy, gr: Ground, sf: Surface): THREE.Object3D {
   const spots: [number, number, number][] = [];
   const grid = new Map<number, [number, number][]>();
   const add = (x: number, z: number, s: number, gap: number) => {
+    if (sf.near(sf.road, x, z) < 0.5 || sf.near(sf.lot, x, z) < 0.5 || sf.near(sf.tram, x, z) < 0.8 || occ.blocked(x, z, 0.5) || map.stops.some((q) => Math.hypot(q.x - x, q.z - z) < 4) || map.bins.some((q) => Math.hypot(q.x - x, q.z - z) < 2.5)) return;
     const cx = Math.floor(x / 6), cz = Math.floor(z / 6);
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [a, b] of grid.get((cx + i) * 4096 + cz + j) ?? []) if (Math.hypot(a - x, b - z) < gap) return;
-    const k = cx * 4096 + cz; if (!grid.has(k)) grid.set(k, []); grid.get(k)!.push([x, z]); spots.push([x, z, s]);
+    const k = cx * 4096 + cz; if (!grid.has(k)) grid.set(k, []); grid.get(k)!.push([x, z]); spots.push([x, z, s]); occ.addSolid(x, z, 0.2, 0.2, 0);
   };
   for (const [x, z] of map.trees) add(x, z, 1, 2);
   alongRoads(map, 2, 7.5, (x, z, tx, tz, r, i) => { const o = (r.w / 2 + 1.7) * (i % 2 ? 1 : -1), px = x - tz * o, pz = z + tx * o; if (h(i, 77) < (r.c > 2 ? 0.75 : 0.4) && !gr.kind(px, pz).road && inMap(px, pz) && !occ.near(px, pz, 2.2)) add(px, pz, 0.7 + h(i, 78) * 0.35, 5); });
@@ -156,52 +159,68 @@ c=mix(c,vec3(.8,.84,.9),step(.3,vUp)*smoothstep(.3,.7,uSnow)*.85); totalEmissive
   for (let k = 0; k < 11; k++) { const a = k * 2.4, r = 0.05 + h(k, 1) * 0.2, x = Math.cos(a) * r, z = Math.sin(a) * r, hh = 0.14 + h(k, 2) * 0.26, w = 0.025; tuft.tri([x - w * Math.sin(a), 0, z + w * Math.cos(a)], [x + w * Math.sin(a), 0, z - w * Math.cos(a)], [x * 1.9, hh, z * 1.9], mix(rgb('#8a9a45'), rgb('#5a8038'), h(k, 3)), M.leaves, undefined, h(k, 5) * 0.4); }
   for (let k = 0; k < 2; k++) tuft.box(0.1 - k * 0.25, 0.2 + k * 0.05, k * 0.12, 0.045, 0.03, 0.045, rgb(k ? '#f2ecd8' : '#e8c22c'), 0);
   const bushes: [number, number, number][] = [], tufts: [number, number, number][] = [];
-  for (let i = 0; i < 60000 && tufts.length < 15000; i++) { const x = (h(i, 71) - 0.5) * 1010, z = (h(i, 72) - 0.5) * 1010, k = gr.kind(x, z); if (k.road || k.walk || k.hard || occ.at(x, z) >= 0) continue; if (bushes.length < 1700 && h(i, 73) < 0.16 && occ.near(x, z, 4.5) && !occ.near(x, z, 1.6)) bushes.push([x, z, 0.6 + h(i, 74) * 0.7]); else tufts.push([x, z, 0.6 + h(i, 75) * 0.9]); }
+  for (let i = 0; i < 60000 && tufts.length < 15000; i++) { const x = (h(i, 71) - 0.5) * 1010, z = (h(i, 72) - 0.5) * 1010, k = gr.kind(x, z); if (k.road || k.walk || k.hard || occ.at(x, z) >= 0) continue; if (bushes.length < 1700 && h(i, 73) < 0.16 && occ.near(x, z, 4.5) && !occ.near(x, z, 1.6) && sf.near(sf.road, x, z) > 2.8 && sf.near(sf.lot, x, z) > 1) bushes.push([x, z, 0.6 + h(i, 74) * 0.7]); else tufts.push([x, z, 0.6 + h(i, 75) * 0.9]); }
   scatter(bush.geometry(), bushes, true); scatter(tuft.geometry(), tufts, false);
   return root;
 }
 
-export const CAR_COLORS = ['#c8c9cb', '#e9e9e7', '#2b2d30', '#5b6066', '#7a1f22', '#23395f', '#8d9092', '#3f5a48', '#b9a57e', '#a43a2a', '#5f83a6', '#1f1f22'];
-/** type 0 hatchback, 1 sedan, 2 van. Built in white and tinted per car. */
-export function carGeometry(type: number): THREE.BufferGeometry {
-  const b = new Builder(); b.dirt = 0.25; const f = new Frame(0, 0, 1, 0), W = rgb('#ffffff'), G = rgb('#20262b'), T = rgb('#161616');
-  const L = [1.95, 2.2, 2.4][type], hw = type === 2 ? 0.95 : 0.84, bh = type === 2 ? 1.05 : 0.82, th = type === 2 ? 2.05 : 1.42;
-  b.fbox(f, -L, L, 0.28, bh, -hw, hw, W);
-  const [c0, c1, r0, r1] = type === 0 ? [-L + 0.05, 0.85, -L + 0.3, 0.2] : type === 1 ? [-1.45, 0.95, -0.95, 0.3] : [-L + 0.02, 1.75, -L + 0.05, 1.05], iw = hw - 0.14;
-  const p = (u: number, y: number, z: number): V3 => [u, y, z];
-  b.quad(p(c0, bh, hw), p(c1, bh, hw), p(r1, th, iw), p(r0, th, iw), type === 2 ? W : G, type === 2 ? 0 : M.carGlass); b.quad(p(c1, bh, -hw), p(c0, bh, -hw), p(r0, th, -iw), p(r1, th, -iw), type === 2 ? W : G, type === 2 ? 0 : M.carGlass);
-  b.quad(p(c1, bh, hw), p(c1, bh, -hw), p(r1, th, -iw), p(r1, th, iw), G, M.carGlass); b.quad(p(c0, bh, -hw), p(c0, bh, hw), p(r0, th, iw), p(r0, th, -iw), G, M.carGlass); if (type < 2) for (const s of [-1, 1]) { const u = (c0 + c1) / 2 - 0.1; b.rod([u, bh, s * (hw + 0.005)], [u, th, s * (iw + 0.01)], 0.045, 0.045, W, 4); } b.fbox(f, -L - 0.05, L + 0.05, 0.3, 0.47, -hw + 0.04, hw - 0.04, rgb('#2a2c2e')); for (const s of [-1, 1]) { b.box(0.62, bh - 0.02, s * (hw + 0.09), 0.14, 0.13, 0.17, T); b.box(-0.35, bh - 0.16, s * (hw + 0.012), 0.16, 0.035, 0.03, T); } b.box(L + 0.05, 0.36, 0, 0.03, 0.11, 0.5, rgb('#f0f0ee')); b.box(-L - 0.05, 0.36, 0, 0.03, 0.11, 0.5, rgb('#f0f0ee')); b.quad(p(r0, th, iw), p(r1, th, iw), p(r1, th, -iw), p(r0, th, -iw), W);
-  for (const x of [-L * 0.62, L * 0.62]) for (const s of [-1, 1]) { b.rod([x, 0.31, s * (hw - 0.17)], [x, 0.31, s * (hw + 0.03)], 0.31, 0.31, T, 10, 0, T); b.rod([x, 0.31, s * (hw + 0.02)], [x, 0.31, s * (hw + 0.045)], 0.18, 0.17, rgb('#9a9da0'), 6, 0, rgb('#9a9da0')); }
-  for (const s of [-0.55, 0.55]) { b.box(L, 0.52, s, 0.06, 0.16, 0.32, rgb('#fff6d8')); b.box(-L, 0.55, s, 0.06, 0.16, 0.3, rgb('#a01818')); }
-  return b.geometry();
-}
-
-export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, mat: THREE.Material): THREE.Object3D {
-  const list: [number, number, number, number][] = [];
-  const tryAdd = (x: number, z: number, rot: number, seed: number) => {
-    if (!inMap(x, z, 10)) return;
-    const c = Math.cos(rot), s = -Math.sin(rot); for (const u of [-2.2, 0, 2.2]) if (occ.near(x + c * u, z + s * u, 0.9)) return;
-    if (sim.binDefs.some((b) => Math.hypot(b.x - x, b.z - z) < 5.5)) return;
-    if (map.roads.some((r) => r.c > 1 && [r.p[0], r.p.at(-1)!].some((q) => Math.hypot(q[0] - x, q[1] - z) < 8))) return;
-    if (map.crossings.some((q) => Math.hypot(q[0] - x, q[1] - z) < 5) || map.tram.some((t) => t.p.some((q) => Math.hypot(q[0] - x, q[1] - z) < 5))) return;
-    if (list.some((q) => Math.abs(q[0] - x) + Math.abs(q[1] - z) < 4.6)) return;
+/** Everything parked: marked bays, kerbsides, and the sleeping trolleybuses of the depot. Detailed models up close, simple ones far away. */
+export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface, mat: THREE.Material): THREE.Object3D {
+  const list: [number, number, number, number][] = [], buses: [number, number, number, number][] = [];
+  const uses = new Map<number, number>(); for (const r of map.roads) if (!r.depot) r.n.forEach((n, i) => uses.set(n, (uses.get(n) ?? 0) + (i === 0 || i === r.n.length - 1 ? 1 : 2)));
+  const junctions: P[] = []; for (const r of map.roads) r.n.forEach((n, i) => { if ((uses.get(n) ?? 0) > 2) junctions.push(r.p[i]); });
+  const tryAdd = (x: number, z: number, rot: number, seed: number, road: number, bay = false) => {
+    if (!inMap(x, z, 10)) return; const c = Math.cos(rot), s = -Math.sin(rot);
+    for (const u of [-2.3, -1, 1, 2.3]) for (const v of [-0.85, 0.85]) { const X = x + c * u - s * v, Z = z + s * u + c * v; if (occ.blocked(X, Z, 0.4)) return; const at = sf.streetAt(X, Z); if (at?.[1] && (bay || at[0] !== road)) return; if (sf.near(sf.tram, X, Z) < 0.4) return; }
+    if (!bay && junctions.some((q) => Math.hypot(q[0] - x, q[1] - z) < 8.5)) return;
+    if (sim.binDefs.some((b) => Math.hypot(b.x - x, b.z - z) < 6) || map.crossings.some((q) => Math.hypot(q[0] - x, q[1] - z) < 6) || map.stops.some((q) => Math.hypot(q.x - x, q.z - z) < 9)) return;
+    if (list.some((q) => { const dx = q[0] - x, dz = q[1] - z; return Math.abs(dx) < 5.5 && Math.abs(dz) < 5.5 && (Math.abs(dx * c + dz * s) < 4.75 && Math.abs(-dx * s + dz * c) < 2.05); })) return;
     list.push([x, z, rot, seed]);
   };
-  alongRoads(map, 1, 5.3, (x, z, tx, tz, r, i) => {
-    if (r.c === 4) return;
-    for (const s of [-1, 1]) if (h(i, s + 5, 61) < (r.c === 2 ? 0.78 : r.c === 3 ? 0.5 : 0.4)) { const up = r.c === 2 ? h(r.n[0], s + 3) < 0.6 : true, o = (r.w / 2 + (up ? 0.1 : -0.95)) * s; tryAdd(x - tz * o + (h(i, 9) - 0.5) * 0.5, z + tx * o, Math.atan2(-tz, tx) + (s < 0 ? Math.PI : 0) + (h(i, 8) - 0.5) * 0.09, i * 2 + (s > 0 ? 1 : 0)); }
+  for (const b of sf.bays) if (h(b.seed, 63) < 0.68) tryAdd(b.x + (h(b.seed, 64) - 0.5) * 0.25, b.z + (h(b.seed, 65) - 0.5) * 0.25, Math.atan2(-b.tz, b.tx) + (h(b.seed, 66) < 0.7 ? 0 : Math.PI) + (h(b.seed, 67) - 0.5) * 0.06, 50000 + b.seed, -1, true);
+  map.roads.forEach((r, ri) => {
+    if (r.c === 4 || r.depot || r.aisle) return; const one = r.c === 1 ? 0.22 : r.w < 5 ? 0.62 : 0.74;
+    for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l;
+      for (const s of [-1, 1]) { if ((r.w < 5 || r.c === 1) && s !== (h(ri, 62) < 0.5 ? -1 : 1)) continue; const up = r.w < 6.5 && h(ri, s + 3) < 0.55, o = s * (r.w / 2 + (up || r.w < 5 ? 0.35 : -0.95)); for (let d = 3; d < l - 2.5; d += 5.35) { const i = ri * 1000 + k * 100 + Math.floor(d) * 2 + (s > 0 ? 1 : 0); if (h(i, 61) < one * (r.c === 3 ? 0.6 : 1)) tryAdd(ax + tx * (d + (h(i, 9) - 0.5) * 0.5) - tz * o, az + tz * d + tx * o, Math.atan2(-tz, tx) + (r.ow || s > 0 ? 0 : Math.PI) + (h(i, 8) - 0.5) * 0.05, i, ri); } } }
   });
+  for (const r of map.roads) if (r.depot) for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; for (let d = 7; d < l - 6; d += 13.2) { const x = ax + tx * d, z = az + tz * d; if (h(Math.round(x), Math.round(z), 5) > 0.7 || [-6, -3, 0, 3, 6].some((u) => occ.near(x + tx * u, z + tz * u, 1.4)) || buses.some((q) => { const dx = q[0] - x, dz = q[1] - z; return Math.hypot(dx, dz) < 13 && Math.abs(-dx * tz + dz * tx) < 2.9; })) continue; buses.push([x, z, Math.atan2(-tz, tx), 1]); } }
   const root = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-  for (let t = 0; t < 3; t++) {
-    const geo = carGeometry(t), tiles = new Map<number, typeof list>();
-    for (const c of list) { const k3 = h(c[3], 31); if ((k3 < 0.5 ? 0 : k3 < 0.9 ? 1 : 2) !== t) continue; const k = Math.floor((c[0] + HALF) / 128) * 16 + Math.floor((c[1] + HALF) / 128); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k)!.push(c); }
-    for (const mine of tiles.values()) {
-      const im = new THREE.InstancedMesh(geo, mat, mine.length); im.castShadow = im.receiveShadow = true;
-      mine.forEach(([x, z, r, s], i) => { occ.addSolid(x, z, 2, 0.8, r); im.setMatrixAt(i, m4.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, r), one)); im.setColorAt(i, new THREE.Color(pick(CAR_COLORS, h(s, 33)))); });
-      im.computeBoundingSphere(); root.add(im);
-    }
-  }
+  const tiled = (geo: THREE.BufferGeometry, far: THREE.BufferGeometry | null, items: typeof list, color: ((s: number) => string) | null, hw: number, hd: number) => {
+    const tiles = new Map<number, typeof list>(); for (const c of items) { const k = Math.floor((c[0] + HALF) / 64) * 32 + Math.floor((c[1] + HALF) / 64); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k)!.push(c); occ.addSolid(c[0], c[1], hw, hd, c[2]); }
+    for (const mine of tiles.values()) for (const g of far ? [geo, far] : [geo]) { const im = new THREE.InstancedMesh(g, mat, mine.length); im.castShadow = im.receiveShadow = true; im.userData.lod = far ? (g === geo ? 'near' : 'far') : ''; mine.forEach(([x, z, r, s], i) => { im.setMatrixAt(i, m4.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, r), one)); if (color) im.setColorAt(i, new THREE.Color(color(s))); }); im.computeBoundingSphere(); root.add(im); }
+  };
+  for (let t = 0; t < CAR_TYPES; t++) tiled(carGeometry(t), carGeometry(t, true), list.filter((c) => carType(h(c[3], 31)) === t), (s) => carColor(t, h(s, 33)), 2, 0.8);
+  tiled(trolleybus(), null, buses, null, 5.8, 1.2);
   return root;
+}
+
+/** Walls and railings around the depot, the prison, schools and kindergartens, with gaps where a road or path goes through. */
+export function fences(map: CityMap, occ: Occupancy, sf: Surface): Builder {
+  const b = new Builder(); b.dirt = 0.6;
+  for (const [fi, w] of map.fences.entries()) w.p.forEach((q, i) => {
+    const o = w.p[(i + 1) % w.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), f = new Frame(q[0], q[1], (o[0] - q[0]) / l, (o[1] - q[1]) / l), n = Math.max(1, Math.round(l / 2.5)), s = l / n;
+    for (let k = 0; k < n; k++) {
+      const u = k * s, [x, , z] = f.at(u + s / 2, 0, 0); if (!inMap(x, z, 3) || [0, 0.5, 1].some((t) => { const [X, , Z] = f.at(u + s * t, 0, 0), st = sf.streetAt(X, Z); return sf.near(sf.road, X, Z) < 0.5 || (st !== null && st[0] >= map.roads.length) || occ.near(X, Z, 0.3); })) continue;
+      occ.addSolid(x, z, s / 2, 0.1, Math.atan2(-f.tz, f.tx));
+      if (w.t === 'concrete') { b.dirt = 0.75; b.fbox(f, u + 0.06, u + s - 0.06, 0, 2.3, -0.06, 0.06, rgb('#a5a197'), M.plain); for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) { const u0 = u + 0.2 + c * ((s - 0.4) / 4), y0 = 0.25 + r * 0.66; b.fbox(f, u0 + 0.05, u0 + (s - 0.4) / 4 - 0.05, y0, y0 + 0.5, -0.1, 0.1, rgb('#b0aca1')); } b.fbox(f, u - 0.08, u + 0.08, 0, 2.4, -0.1, 0.1, rgb('#98948a')); if (h(fi, i, k) < 0.13) { const g = pick(cells.graffiti, h(k, i)), y = 0.5; b.quad(f.at(u + s - 0.1, y, 0.108), f.at(u + 0.1, y, 0.108), f.at(u + 0.1, y + 0.9, 0.108), f.at(u + s - 0.1, y + 0.9, 0.108), GREY, M.sign, [g[0], g[1], g[2], g[3]]); } }
+      else { b.dirt = 0.3; const col = w.t === 'school' ? rgb('#3f6a55') : pick([rgb('#d8a83a'), rgb('#3f7fb0'), rgb('#c9503a'), rgb('#4f9a5a')], h(fi, k % 4)); b.fbox(f, u - 0.04, u + 0.04, 0, 1.6, -0.04, 0.04, col); for (const y of [0.18, 1.4]) b.fbox(f, u, u + s, y, y + 0.05, -0.02, 0.02, col); for (let m = 0.18; m < s; m += 0.18) b.fbox(f, u + m, u + m + 0.025, 0.1, 1.55, -0.012, 0.012, col); }
+    }
+  });
+  return b;
+}
+
+/** Cones, barriers and a roller wherever a street is being resurfaced. */
+export function roadworks(map: CityMap, sim: Sim): Builder {
+  const b = new Builder(); b.dirt = 0.2; const O = rgb('#e8622a'), Wt = rgb('#f2f0ea'), Y = rgb('#e0a81e');
+  sim.s.streets.forEach((s, ri) => {
+    const r = map.roads[ri]; if (s.t <= 0 || !r) return; let left = 0;
+    for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az) || 1, f = new Frame(ax, az, (bx - ax) / l, (bz - az) / l); for (left = Math.max(left, 0.5); left < l; left += 5) for (const sd of [-1, 1]) { const [x, , z] = f.at(left, 0, sd * (r.w / 2 - 0.25)); if (!inMap(x, z)) continue; b.box(x, 0, z, 0.36, 0.04, 0.36, DARK); b.rod([x, 0.04, z], [x, 0.34, z], 0.14, 0.085, O, 8); b.rod([x, 0.34, z], [x, 0.5, z], 0.085, 0.05, Wt, 8); b.rod([x, 0.5, z], [x, 0.66, z], 0.05, 0.018, O, 8); } left -= l; }
+    const a = r.p[0], c = r.p[1], l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, f = new Frame(a[0], a[1], (c[0] - a[0]) / l, (c[1] - a[1]) / l); if (l < 9 || r.w < 3.4 || !inMap(...a)) return;
+    b.fbox(f, 1, 1.06, 0.75, 1, -r.w / 2 + 0.3, r.w / 2 - 0.3, Wt); for (let d = -r.w / 2 + 0.4; d < r.w / 2 - 0.6; d += 0.8) b.fbox(f, 0.99, 1.07, 0.76, 0.99, d, d + 0.4, O); for (const d of [-r.w / 2 + 0.5, r.w / 2 - 0.55]) b.fbox(f, 0.98, 1.08, 0, 0.75, d, d + 0.06, DARK);
+    const m = Math.min(l - 4, 6 + (1 - s.t / 28) * (l - 10)), p = f.at(m, 0, 0), rot = Math.atan2(-f.tz, f.tx), g = new Frame(p[0], p[2], f.tx, f.tz); // roller, moving along as the days pass
+    for (const u of [-1.25, 1.25]) b.rod(g.at(u, 0.6, -0.8), g.at(u, 0.6, 0.8), 0.6, 0.6, rgb('#5a5c5e'), 16, 0, rgb('#4a4c4e')); b.box(p[0], 0.75, p[2], 2.5, 0.7, 1.15, Y, 0, rot); b.fbox(g, -0.75, 0.55, 2.35, 2.43, -0.7, 0.7, Y); for (const u of [-0.7, 0.45]) for (const d of [-0.64, 0.6]) b.fbox(g, u, u + 0.05, 1.45, 2.35, d, d + 0.05, DARK); b.fbox(g, -0.35, 0.05, 1.45, 1.95, -0.25, 0.25, DARK);
+  });
+  return b;
 }
 
 const BAG = ['#1c1c1f', '#26262b', '#2f4f8f', '#d8d8d4', '#1c1c1f', '#7a9a4a'].map(rgb);

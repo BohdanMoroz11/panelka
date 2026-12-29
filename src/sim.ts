@@ -1,6 +1,6 @@
 // The city as numbers. No rendering in here: visuals read this state and follow it.
 import { h, clamp } from './rng.ts';
-import { area, centroid, HALF, type BinDef, type BuildingDef, type Kind } from './map.ts';
+import { area, centroid, HALF, type BinDef, type BuildingDef, type CityMap, type Kind, type Surf } from './map.ts';
 
 export type Works = 'none' | 'consent' | 'tender' | 'works' | 'done';
 export interface BState {
@@ -11,17 +11,27 @@ export interface BState {
   derelict: boolean; clean: boolean;
   build: number;     // 1 = standing, below 1 = construction progress, below 0 = cleared plot
   dur: number;       // days the construction takes
+  full: boolean;     // the city offered to pay residents' share too
 }
+/** Every street and path has its own surface and its own state. Roads come first, footpaths after them. */
+export interface StreetState { c: number; w: number; m: number; t: number }
+export const WALKS = ['Grey paving tiles', 'Small interlocking pavers', 'Asphalt', 'Dirt track', 'Old concrete slabs'] as const;
+const ROAD_KIND: Record<Surf, string> = { asphalt: 'Asphalt', sett: 'Cobblestone', concrete: 'Concrete plates', dirt: 'Dirt and gravel', tiles: 'Paving' };
+export const WORKS_DAYS = 28;
+export const condWord = (c: number) => (c < 0.2 ? 'destroyed' : c < 0.42 ? 'badly worn' : c < 0.68 ? 'patched and old' : c < 0.88 ? 'decent' : 'like new');
 export interface BinState { fill: number; n: number; mode: 'street' | 'screened' | 'underground'; works: number; next: 'screened' | 'underground' | null; load: number; served: number }
 export interface Policy { trucks: number; roads: number; greens: number; reno: number; balcony: number; vacant: number }
-export interface Note { day: number; text: string; b?: number; bin?: number; good?: boolean }
-export interface Save { v: 1; day: number; money: number; approval: number; policy: Policy; b: BState[]; bins: BinState[]; litter: number[]; road: number[]; green: number[]; notes: Note[] }
+/** How a policy is going, in numbers the interface can draw. */
+export interface Status { label: string; now: number; from: number; text: string; pace: string; good: boolean }
+export interface Note { day: number; text: string; b?: number; bin?: number; street?: number; good?: boolean }
+export interface Save { v: 2; streets: StreetState[]; since: Partial<Record<keyof Policy, { day: number; from: number }>>; hist: { day: number; m: Record<keyof Policy, number> }[]; day: number; money: number; approval: number; policy: Policy; b: BState[]; bins: BinState[]; litter: number[]; green: number[]; notes: Note[] }
 
 export const G = 32, CELL = (HALF * 2) / G;
 export const cellOf = (x: number, z: number) => clamp(Math.floor((z + HALF) / CELL), 0, G - 1) * G + clamp(Math.floor((x + HALF) / CELL), 0, G - 1);
 export const COST = { truck: 14000, roads: [0, 14000, 32000, 60000], greens: [0, 8000, 18000, 34000], screened: 6000, underground: 45000, clean: 3500 };
 export const CONSENT_NEEDED = 0.67;
 export const SITES_PER_TRUCK = 6;
+const NOTICE = 30;
 const START = Date.UTC(2027, 4, 3);
 export const dateOf = (day: number) => new Date(START + day * 864e5);
 const HOMES: Kind[] = ['panel', 'brick', 'newb', 'house'];
@@ -35,10 +45,12 @@ export class Sim {
   /** Sites emptied on the latest day, so trucks on the street know where to go. */
   collected: number[] = [];
 
-  readonly defs: BuildingDef[];
+  readonly defs: BuildingDef[]; readonly map: CityMap; readonly len: number[];
   readonly binDefs: BinDef[];
 
-  constructor(defs: BuildingDef[], binDefs: BinDef[], save?: Save) {
+  constructor(map: CityMap, save?: Save) {
+    const defs = map.buildings, binDefs = map.bins; this.map = map;
+    this.len = [...map.roads, ...map.foot].map((r) => r.p.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - r.p[i - 1][0], q[1] - r.p[i - 1][1]) : 0), 0));
     this.defs = defs; this.binDefs = binDefs;
     this.pos = defs.map((d) => centroid(d.p));
     this.areas = defs.map((d) => area(d.p));
@@ -49,6 +61,7 @@ export class Sim {
       return b;
     });
     this.s = save ?? this.fresh();
+    if (!save) this.s.b.forEach((b, i) => { b.consent = this.consentGoal(i); });
     if (save) save.b.forEach((b, i) => { this.homes[i] = HOMES.includes(b.kind) && b.build === 1 ? Math.max(1, Math.round((this.areas[i] * b.lv) / 95)) : 0; });
   }
 
@@ -60,7 +73,7 @@ export class Sim {
       return {
         kind: d.k, lv: d.lv, cond: renovated ? 0.9 : old, chaos: renovated ? 0 : { panel: 0.55 + r(3) * 0.35, brick: 0.3 + r(3) * 0.4, newb: 0.08 }[d.k as string] ?? 0,
         works: renovated ? 'done' : 'none', t: 0, consent: 0.1 + r(4) * 0.4, palette: Math.floor(r(5) * 6),
-        derelict: d.k === 'house' && r(6) < 0.3, clean: false, build: d.k === 'site' ? 0.1 + r(7) * 0.7 : 1, dur: 480,
+        derelict: d.k === 'house' && r(6) < 0.3, clean: false, full: false, build: d.k === 'site' ? 0.1 + r(7) * 0.7 : 1, dur: 480,
       };
     });
     const load = this.binDefs.map(() => 0);
@@ -70,7 +83,28 @@ export class Sim {
       return { fill: 0.4 + h(i, 91) * 1.1, n, mode: 'street', works: 0, next: null, load: load[i], served: 0 };
     });
     const grid = (seed: number, lo: number, hi: number) => Array.from({ length: G * G }, (_, i) => lo + h(i, seed) * (hi - lo));
-    return { v: 1, day: 0, money: 420000, approval: 0.36, policy: { trucks: 2, roads: 1, greens: 1, reno: 0, balcony: 0, vacant: 0 }, b, bins, litter: grid(11, 0.25, 0.7), road: grid(12, 0.2, 0.6), green: grid(13, 0.2, 0.55), notes: [] };
+    return { v: 2, streets: this.freshStreets(), since: {}, hist: [], day: 0, money: 420000, approval: 0.36, policy: { trucks: 2, roads: 1, greens: 1, reno: 0, balcony: 0, vacant: 0 }, b, bins, litter: grid(11, 0.25, 0.7), green: grid(13, 0.2, 0.55), notes: [] };
+  }
+
+  private freshStreets(): StreetState[] {
+    const name = (s = '') => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, 7);
+    const roads = this.map.roads.map((r, i): StreetState => {
+      const s = name(r.name) + (r.name ? 0 : i * 17), base = r.name ? 0.15 + h(s, 1) * 0.65 : h(i, 2) * 0.8; // one street, mostly one state
+      const c = r.q ?? clamp(base + (h(i, 3) - 0.5) * 0.3 + (r.c === 4 ? 0.12 : 0)), k = h(s, 4);
+      return { c, w: clamp(0.08 + h(s, 5) * 0.72 + (h(i, 6) - 0.5) * 0.3), m: k < 0.42 ? 0 : k < 0.6 ? 1 : k < 0.8 ? 2 : k < 0.92 ? 4 : 3, t: 0 };
+    });
+    const mat: Partial<Record<Surf, number>> = { tiles: 0, asphalt: 2, dirt: 3, concrete: 4, sett: 1 };
+    const foot = this.map.foot.map((f, i): StreetState => { const k = h(i, 7), m = f.s ? (f.s === 'tiles' && k < 0.35 ? 1 : mat[f.s]!) : k < 0.4 ? 2 : k < 0.7 ? 4 : 3; return { c: 0, w: 0.1 + h(i, 8) * 0.75, m, t: 0 }; });
+    return [...roads, ...foot];
+  }
+  streetName(i: number) { return this.map.roads[i]?.name ?? (i < this.map.roads.length ? (this.map.roads[i].depot ? 'Trolleybus depot' : this.map.roads[i].aisle ? 'Car park' : 'Yard alley') : 'Footpath'); }
+  roadKind(i: number) { return ROAD_KIND[this.map.roads[i]?.s ?? 'asphalt']; }
+  resurfaceCost(i: number) { return Math.max(2000, Math.round((this.len[i] * (this.map.roads[i]?.w ?? 1.5) * 38) / 1000) * 1000); }
+  /** Dig a street up now; it is torn open for about a month and then it is new. */
+  resurface(i: number, paid = true): string | null {
+    const s = this.s.streets[i]; if (s.t > 0) return 'Already dug up.';
+    if (paid) { if (this.s.money < this.resurfaceCost(i)) return 'Not enough money.'; this.s.money -= this.resurfaceCost(i); }
+    s.t = WORKS_DAYS; return null;
   }
 
   get date() { return dateOf(this.s.day); }
@@ -79,9 +113,55 @@ export class Sim {
 
   monthlyIncome() { return Math.round(85000 + this.s.approval * 90000); }
   monthlyCosts() { const p = this.s.policy; return p.trucks * COST.truck + COST.roads[p.roads] + COST.greens[p.greens]; }
-  renoCost(i: number) { return Math.round((this.homes[i] * 1500) / 1000) * 1000; }
+  renoCost(i: number) { return Math.round((this.homes[i] * (this.s.b[i].full ? 2400 : 1500)) / 1000) * 1000; }
   worksDays(i: number) { return 110 + this.s.b[i].lv * 9; }
   sitesPerDay() { return this.s.policy.trucks * SITES_PER_TRUCK; }
+
+  setPolicy(key: keyof Policy, v: number) { if (this.s.policy[key] === v) return; this.s.policy[key] = v; this.s.since[key] = { day: this.s.day, from: this.metrics()[key] }; }
+  /** Rules about private property only bite once the notice period is over. */
+  notice(key: 'balcony' | 'vacant') { const s = this.s.since[key]; return s ? Math.max(0, NOTICE - (this.s.day - s.day)) : 0; }
+  metrics(): Record<keyof Policy, number> {
+    const s = this.s, old = s.b.filter((b) => (b.kind === 'panel' || b.kind === 'brick') && b.build === 1);
+    return { trucks: s.bins.filter((b) => b.fill > 1).length / s.bins.length, roads: this.streetAvg(), greens: s.green.reduce((a, b) => a + b, 0) / s.green.length, reno: old.filter((b) => b.works === 'done').length / old.length, balcony: old.reduce((a, b) => a + b.chaos, 0) / old.length, vacant: s.b.filter((b) => b.derelict).length / Math.max(1, s.b.filter((b) => b.kind === 'house').length) };
+  }
+  private streetAvg() { let a = 0, n = 0; this.map.roads.forEach((r, i) => { if (r.depot) return; const w = this.len[i] * (r.c > 1 ? 2 : 0.6); a += (this.s.streets[i].c * 0.6 + this.s.streets[i].w * 0.4) * w; n += w; }); return a / n; }
+  status(key: keyof Policy): Status {
+    const s = this.s, v = s.policy[key], now = this.metrics()[key], since = s.since[key], start = since?.day ?? 0, pc = (x: number) => Math.round(x * 100) + '%';
+    const past = s.hist.filter((q) => q.day >= start + (key === 'balcony' || key === 'vacant' ? NOTICE : 0)), ref = past.findLast((q) => q.day <= s.day - 60) ?? past[0], days = ref ? s.day - ref.day : 0, rate = ref && days >= 20 ? ((now - ref.m[key]) / days) * 30 : null;
+    const label = { trucks: 'Container sites overflowing', roads: 'Average street condition', greens: 'Greenery', reno: 'Old blocks renovated', balcony: 'Flats with improvised balconies or insulation', vacant: 'Houses standing abandoned' }[key], up = key === 'roads' || key === 'greens' || key === 'reno';
+    const left = key === 'balcony' || key === 'vacant' ? this.notice(key) : 0;
+    let pace = '';
+    if (left && v > 0) pace = `Notices are out. The rule takes effect in ${left} days.`;
+    else if (rate === null) pace = since ? `Changed ${s.day - start < 1 ? 'today' : `${s.day - start} days ago`}. First results show within weeks.` : `Measuring. The first trend shows after ${Math.max(1, 20 - Math.floor(s.day))} more days.`;
+    else if (Math.abs(rate) < 0.0008) pace = 'Holding steady.';
+    else { const goal = rate > 0 ? 1 : 0, m = Math.abs((goal - now) / rate); pace = `${rate > 0 ? 'Rising' : 'Falling'} about ${(Math.abs(rate) * 100).toFixed(1)} points a month` + (rate > 0 === up && (key === 'balcony' || key === 'vacant' || key === 'reno') ? `, ${m < 18 ? Math.round(m) + ' months' : Math.round(m / 12) + ' years'} to finish at this pace.` : '.'); }
+    return { label, now, from: since?.from ?? now, text: pc(now), pace, good: rate === null || Math.abs(rate) < 0.0008 || rate > 0 === up };
+  }
+  /** A place where this policy is easiest to see. */
+  example(key: keyof Policy): Partial<Note> {
+    const s = this.s, top = <T>(a: T[], f: (x: T, i: number) => number) => a.reduce((m, x, i) => { const v = f(x, i); return v > m[0] ? [v, i] : m; }, [-Infinity, 0])[1], mid = (i: number) => -Math.hypot(...this.pos[i]) / 2000;
+    if (key === 'trucks') return { bin: top(s.bins, (b) => b.fill) };
+    if (key === 'roads') return { street: top(this.map.roads, (r, i) => (r.c < 2 || this.len[i] < 40 ? -9 : (s.streets[i].t > 0 ? 5 : 0) - s.streets[i].c)) };
+    if (key === 'greens') return { b: top(s.b, (b, i) => (b.kind === 'panel' ? 1 + mid(i) : -9)) };
+    if (key === 'reno') return { b: top(s.b, (b, i) => ({ none: 0, consent: 1, tender: 2, works: 4, done: 3 })[b.works] + mid(i)) };
+    if (key === 'balcony') return { b: top(s.b, (b, i) => (b.kind === 'panel' && b.works === 'none' ? b.chaos + mid(i) : -9)) };
+    return { b: top(s.b, (b, i) => (b.build < 1 && this.defs[i].k === 'house' ? 3 : b.derelict ? 2 : -9) + mid(i)) };
+  }
+  /** Why residents lean the way they do. Values add up to the share that will eventually sign. */
+  reasons(i: number): { text: string; v: number }[] {
+    const b = this.s.b[i], [x, z] = this.pos[i], near = this.pos.filter(([X, Z], j) => j !== i && this.s.b[j].works === 'done' && Math.hypot(X - x, Z - z) < 160).length, out = [
+      { text: 'Always up for it', v: 0.36 },
+      { text: b.cond < 0.35 ? 'The block is falling apart' : 'The block could use it', v: (1 - b.cond) * 0.3 },
+      { text: this.s.approval < 0.45 ? 'They do not trust the city much' : 'They trust the city', v: (this.s.approval - 0.45) * 0.6 },
+      { text: 'Already paid for their own insulation and balconies', v: -b.chaos * 0.16 },
+      { text: near ? `Seen it work next door (${near} renovated nearby)` : 'Nobody nearby has done it yet', v: near ? Math.min(0.24, near * 0.08) : -0.03 }];
+    if (this.s.policy.balcony) out.push({ text: 'Angry about the balcony rules', v: -[0, 0.03, 0.09][this.s.policy.balcony] });
+    if (b.works === 'consent') out.push({ text: 'Meetings in the entrance hall', v: Math.min(0.24, (b.t / 240) * 0.24) });
+    if (b.full) out.push({ text: 'The city pays their share too', v: 0.22 });
+    return out;
+  }
+  consentGoal(i: number) { return clamp(this.reasons(i).reduce((a, r) => a + r.v, 0), 0.02, 0.98); }
+  payInFull(i: number): string | null { const b = this.s.b[i]; if (b.full) return 'Already offered.'; b.full = true; return null; }
 
   /** Residents have to agree first; the city only offers. */
   offerRenovation(i: number): string | null {
@@ -106,17 +186,34 @@ export class Sim {
     this.wasteDay();
 
     // Streets and greenery drift slowly toward what the budget supports.
-    const roadT = [0, 0.38, 0.7, 0.97][p.roads], greenT = [0.05, 0.4, 0.72, 1][p.greens];
+    this.streetsDay();
+    const greenT = [0.05, 0.4, 0.72, 1][p.greens];
     for (let i = 0; i < G * G; i++) {
-      s.road[i] += (roadT - s.road[i]) * 0.0035 * (0.4 + h(i, 5) * 1.6);
       s.green[i] += (greenT - s.green[i]) * 0.006 * (0.5 + h(i, 6));
     }
 
-    s.b.forEach((b, i) => this.buildingDay(b, i));
+    s.b.forEach((b, i) => { this.buildingDay(b, i); if (b.works === 'none' && (day + i) % 15 === 0) b.consent = this.consentGoal(i); });
+    if (day % 10 === 0) { s.hist.push({ day, m: this.metrics() }); if (s.hist.length > 12) s.hist.shift(); }
     if (day % 30 === 0) this.month();
 
     const m = this.mood();
     s.approval += (clamp(m) - s.approval) * 0.012;
+  }
+
+  private streetsDay() {
+    const s = this.s, p = s.policy.roads, n = this.map.roads.length, open: number[] = [];
+    s.streets.forEach((q, i) => {
+      if (q.t > 0) { if (--q.t === 0) { q.c = 1; q.w = 1; if (q.m === 3 || q.m === 4) q.m = h(i, s.day) < 0.6 ? 0 : 1; if (this.map.roads[i]?.name) open.push(i); } return; }
+      const wear = (this.map.roads[i]?.c ?? 1) * 0.00006 + 0.00008;
+      q.c = Math.max(0, q.c - wear); q.w = Math.max(0, q.w - wear * 0.7);
+      if (p > 0 && i < n) { if (q.c < 0.3) q.c += 0.0011; if (q.w < 0.25) q.w += 0.0008; } // patching crews keep the worst passable
+    });
+    const names = [...new Set(open.map((i) => this.streetName(i)))]; if (names.length) this.note(names.length < 3 ? `${names.join(' and ')}: new surface is open.` : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more: new surfaces are open.`, { street: open[0], good: true });
+    // The programme digs up a few of the worst streets at a time.
+    if (p >= 2 && s.day % 10 === 0) {
+      const max = p === 2 ? 4 : 11, open = s.streets.filter((q) => q.t > 0).length;
+      s.streets.map((_, i) => i).filter((i) => s.streets[i].t === 0 && !this.map.roads[i]?.depot && (i < n || p === 3)).map((i): [number, number] => [(i < n ? s.streets[i].c * 0.6 + s.streets[i].w * 0.4 : s.streets[i].w + 0.1) + (i < n && this.map.roads[i].c > 1 ? 0 : 0.2), i]).filter(([v]) => v < 0.72).sort((a, b) => a[0] - b[0]).slice(0, Math.max(0, max - open)).forEach(([, i]) => this.resurface(i, false));
+    }
   }
 
   private wasteDay() {
@@ -164,11 +261,11 @@ export class Sim {
     if (b.kind !== 'church') b.cond = Math.max(0, b.cond - (b.works === 'done' ? 0.00006 : 0.00012));
     // Balconies: without rules people keep improvising; with rules it reverses one flat at a time.
     if (b.kind === 'panel' || b.kind === 'brick') {
-      if (b.works !== 'done') b.chaos = clamp(b.chaos + [0.0001, -0.0004, -0.0012][p.balcony], 0, 0.95);
+      if (b.works !== 'done') b.chaos = clamp(b.chaos + [0.0001, -0.0004, -0.0012][this.notice('balcony') ? 0 : p.balcony], 0, 0.95);
     }
     if (b.works === 'consent') {
       b.t++;
-      b.consent = Math.min(1, b.consent + 0.0022 * (0.5 + this.s.approval) * (1 + p.reno * 0.5));
+      const goal = this.consentGoal(i); b.consent += (goal - b.consent) * 0.02;
       if (b.consent >= CONSENT_NEEDED) { b.works = 'tender'; b.t = 0; this.note(`${this.name(i)}: residents agreed to the renovation. Looking for a contractor.`, { b: i, good: true }); }
     } else if (b.works === 'tender') {
       if (++b.t >= 45) {
@@ -179,9 +276,6 @@ export class Sim {
     } else if (b.works === 'works') {
       if (++b.t >= this.worksDays(i)) {
         b.works = 'done'; b.t = 0; b.cond = 1; b.chaos = 0;
-        // Neighbours see the result and warm to the idea.
-        const [x, z] = this.pos[i];
-        this.pos.forEach(([X, Z], j) => { if (Math.hypot(X - x, Z - z) < 130) this.s.b[j].consent = Math.min(1, this.s.b[j].consent + 0.12); });
         this.note(`${this.name(i)} is renovated. Neighbours are asking about theirs.`, { b: i, good: true });
       }
     }
@@ -194,7 +288,7 @@ export class Sim {
 
     // The renovation programme invites the worst blocks on its own.
     const active = s.b.filter((b) => b.works === 'consent' || b.works === 'tender').length;
-    if (p.reno && active < p.reno * 4) {
+    if (p.reno && active < p.reno * 5) {
       const worst = s.b.map((_, i) => i).filter((i) => ['panel', 'brick'].includes(s.b[i].kind) && s.b[i].works === 'none' && s.b[i].build === 1).sort((a, b) => s.b[a].cond - s.b[a].consent * 0.4 - (s.b[b].cond - s.b[b].consent * 0.4));
       for (const i of worst.slice(0, p.reno)) this.offerRenovation(i);
     }
@@ -203,9 +297,9 @@ export class Sim {
       if (b.kind !== 'house' || b.build !== 1) return;
       const r = h(this.defs[i].id, m, 21), cell = cellOf(...this.pos[i]);
       if (b.derelict) {
-        if (p.vacant === 2 && !b.clean && s.money > COST.clean * 4 && r > 0.88) { b.clean = true; s.money -= COST.clean; }
+        if (p.vacant === 2 && !this.notice('vacant') && !b.clean && s.money > COST.clean * 4 && r > 0.88) { b.clean = true; s.money -= COST.clean; }
         const nice = 1 - s.litter[cell];
-        const move = [0.003, 0.02, 0.028][p.vacant] * (0.5 + nice);
+        const move = [0.003, 0.02, 0.028][this.notice('vacant') ? 0 : p.vacant] * (0.5 + nice);
         if (r < move * 0.5) { b.derelict = false; b.clean = false; b.cond = 0.95; this.note(`${this.name(i)}: the heirs finally agreed and restored the house.`, { b: i, good: true }); }
         else if (r < move) this.sell(i, h(this.defs[i].id, m, 22));
       } else if (b.cond < 0.2 && r < 0.002) b.derelict = true;
@@ -227,7 +321,7 @@ export class Sim {
     let clean = 0, load = 0;
     s.bins.forEach((b) => { clean += clamp(1.6 - b.fill) * b.load; load += b.load; });
     return {
-      clean: (clamp(clean / load) + 1 - avg(s.litter)) / 2, streets: avg(s.road), greens: avg(s.green), homes: cond / n,
+      clean: (clamp(clean / load) + 1 - avg(s.litter)) / 2, streets: this.streetAvg(), greens: avg(s.green), homes: cond / n,
       rules: -[0, 0.03, 0.09][s.policy.balcony] - [0, 0.01, 0.03][s.policy.vacant], works: -Math.min(0.12, (works / n) * 0.8),
     };
   }
