@@ -1,0 +1,35 @@
+# panelka
+
+A city management game about looking after a real post-socialist neighbourhood. You run Banishora in Sofia, and every decision shows up on the street: garbage, balconies, scaffolding, potholes, weeds.
+
+| May 2027 | Two years of good decisions later |
+|---|---|
+| ![Before](docs/estate.jpg) | ![After](docs/later.jpg) |
+| ![Street level](docs/granny.jpg) | ![Night](docs/dusk.jpg) |
+
+## Play
+
+```sh
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Drag to move, right-drag to turn, scroll to zoom, click anything to inspect it.
+**Tab** drops you onto the street (WASD, Shift to run, F to act on what you clicked). Space pauses, 1 to 3 set the speed.
+
+## What is real and what is made up
+
+Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, balconies, abandoned houses, budgets and every shop sign are invented by the game. It makes no claim about any real building.
+
+## How it fits together
+
+- `tools/`: `map:fetch` downloads the area, `map:build` turns it into `public/maps/*.json`. The area is set in `tools/area.mjs`.
+- `src/sim.ts`: the simulation, with no rendering in it. `npm test` covers it.
+- `src/buildings.ts`: builds every facade from the footprint and the building's current state.
+- `src/material.ts`, `src/ground.ts`: the shaders for concrete, plaster, windows, asphalt, grime and snow.
+- `src/traffic.ts`, `src/people.ts`: everything that moves.
+- With the dev server running, `node tools/playtest.mjs` plays the game with real input and `node tools/shots.mjs <dir> <scene>` takes screenshots. Both expect Chrome on macOS.
+
+## Data licence
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the ODbL. `public/maps` is a derived database under the same licence.
