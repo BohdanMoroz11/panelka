@@ -18,7 +18,7 @@ test('garbage: neglect piles up, enough trucks clean the streets', () => {
 
 test('renovation needs consent, then a tender, then months of works', () => {
   const s = run(0), i = s.s.b.findIndex((b) => b.kind === 'panel' && b.works === 'none'), b = s.s.b[i];
-  s.s.money = 5e6;
+  s.s.budget.tax += 5e6;
   assert.equal(s.offerRenovation(i), null);
   const seen: string[] = []; let days = 0;
   while (b.works !== 'done' && days++ < 2000) { s.tickDay(); if (seen.at(-1) !== b.works) seen.push(b.works); if (b.works !== 'consent') assert.ok(b.consent >= CONSENT_NEEDED); }
@@ -42,14 +42,31 @@ test('a vacancy tax moves abandoned houses, and construction finishes', () => {
   assert.ok(map.buildings.every((d, i) => d.k !== 'site' || tax.s.b[i].build === 1));
 });
 
-test('budget is playable: the starting policies neither bankrupt nor enrich the city quickly', () => {
-  const s = run(365);
-  console.log('money after a year', Math.round(s.s.money), 'approval', s.s.approval.toFixed(2));
-  assert.ok(s.s.money > 0 && s.s.money < 4e6);
-  assert.ok(s.s.approval < 0.5, 'doing nothing should not make people happy');
-  const good = run(730, (g) => Object.assign(g.s.policy, { trucks: 5, roads: 2, greens: 2, reno: 2 }));
-  console.log('well run for two years', good.s.approval.toFixed(2), Math.round(good.s.money));
-  assert.ok(good.s.approval > s.s.approval + 0.12);
+const spend = (s: Sim, days: number, yearly: (s: Sim) => void) => { yearly(s); for (let i = 0, y = s.s.budget.year; i < days; i++) { s.tickDay(); if (s.s.budget.year !== y) { y = s.s.budget.year; yearly(s); } } return s; };
+
+test('a budget year: the total is fixed, upkeep is set aside, leftovers vanish on 1 January', () => {
+  const s = run(0), total = s.total(), free = s.free(); assert.ok(free > 0 && Math.abs(s.s.budget.tax + s.s.budget.grants - s.upkeep() * (s.daysLeft() / 365) - free) < 1);
+  for (let i = 0; i < 100; i++) s.tickDay(); assert.equal(s.total(), total); assert.ok(Math.abs(s.free() - free) < 1, 'paying the planned upkeep does not touch free money');
+  while (s.s.budget.year === 2027) s.tickDay(); assert.equal(s.date.toISOString().slice(0, 10), '2028-01-01'); assert.ok(Math.abs(s.s.past[0].lost - free) < 2); assert.ok(Math.abs(s.total() - s.taxes().total) < s.total() * 0.01); assert.equal(s.s.budget.projects, 0);
+});
+
+test('spending can never exceed the budget', () => {
+  const s = run(0); assert.equal(s.launch('streets', 5), null); while (s.launch('streets', 15) === null); assert.ok(s.free() >= 0);
+  for (let v = 6; v > 0; v--) s.setPolicy('trucks', v); assert.ok(s.free() >= -1); assert.ok(s.s.budget.paid.length > 0 && s.s.budget.paid.reduce((a, p) => a + p.cost, 0) === s.s.budget.projects);
+  s.s.policy.trucks = 6; s.s.policy.greens = 3; s.s.policy.roads = 2; s.s.policy.graffiti = 2; s.s.b.forEach((b) => { b.rich = 0; b.shops &&= b.shops.map(() => 'vacant'); }); while (s.s.budget.year === 2027) s.tickDay(); assert.ok(s.upkeep() <= s.total(), 'services shrink to fit a poor year');
+});
+
+test('funding pays at once and then every January until it ends', () => {
+  const s = run(0), f = s.free(); assert.equal(s.takeGrant('roads'), null); assert.equal(Math.round(s.free() - f), 300000); assert.notEqual(s.takeGrant('roads'), null);
+  const got: number[] = []; for (let y = 2027; y < 2030; ) { s.tickDay(); if (s.s.budget.year !== y) { y = s.s.budget.year; got.push(s.s.budget.grants); } } assert.deepEqual(got, [300000, 0, 0]);
+});
+
+test('tax follows the neighbourhood', () => {
+  const s = run(0), t = (k: string) => { const a = s.s.b.map((_, i) => i).filter((i) => s.s.b[i].kind === k && s.homes[i] > 20); return a.reduce((n, i) => n + s.taxOf(i).homes, 0) / a.reduce((n, i) => n + s.homes[i], 0); }; assert.ok(t('newb') > t('panel') * 1.6, 'new flats bring more than old ones');
+  const empty = (q: Sim) => q.s.b.flatMap((b) => b.shops ?? []).filter((x) => x === 'vacant').length, left = run(1500, (q) => { for (const k of ['trucks', 'roads', 'greens'] as const) q.setPolicy(k, 0); });
+  const good = spend(run(0), 1500, (q) => { q.setPolicy('trucks', 4); q.setPolicy('greens', 2); q.launch('blocks', 10); for (let i = 0; i < 4; i++) q.launch('streets', 5); });
+  const k = (q: Sim) => Math.round(q.taxes().total / 1000); console.log('tax a year, thousand euro: start', k(s), 'neglected', k(left), 'cared for', k(good), '| empty shops', empty(s), empty(left), empty(good), '| approval', left.s.approval.toFixed(2), good.s.approval.toFixed(2));
+  assert.ok(k(left) < k(s) && k(good) > k(s) * 1.3 && empty(good) < empty(s) && empty(left) > empty(s)); assert.ok(good.s.approval > left.s.approval + 0.2);
 });
 
 test('state survives saving', () => {
@@ -66,11 +83,11 @@ test('renovation support explains itself and can be won', () => {
   console.log('agreed within a year', half, 'of', old.length, '- with the city paying in full', ok(f)); assert.ok(half > old.length * 0.15 && half < old.length * 0.9 && ok(f) > half);
 });
 
-test('streets: varied at the start, neglect wrecks them, the programme renews them', () => {
+test('streets: varied at the start, neglect wrecks them, projects renew them', () => {
   const s = run(0), c = s.s.streets.slice(0, map.roads.length).map((q) => q.c); assert.ok(c.filter((x) => x > 0.7).length > 25 && c.filter((x) => x < 0.3).length > 25);
   assert.equal(new Set(s.s.streets.map((q) => q.m)).size, 5);
-  const none = run(730, (q) => q.setPolicy('roads', 0)), full = run(730, (q) => q.setPolicy('roads', 3)); console.log('streets start', s.metrics().roads.toFixed(2), 'neglected', none.metrics().roads.toFixed(2), 'full', full.metrics().roads.toFixed(2));
-  assert.ok(none.metrics().roads < s.metrics().roads && full.metrics().roads > s.metrics().roads + 0.2);
+  const none = run(730, (q) => q.setPolicy('roads', 0)), full = spend(run(0), 730, (q) => { q.setPolicy('roads', 2); while (q.launch('streets', 5) === null); }); console.log('streets start', s.metrics().roads.toFixed(2), 'neglected', none.metrics().roads.toFixed(2), 'full', full.metrics().roads.toFixed(2));
+  assert.ok(none.metrics().roads < s.metrics().roads && full.metrics().roads > s.metrics().roads + 0.15);
 });
 
 test('policy status goes from notice to a measured pace', () => {
@@ -79,14 +96,14 @@ test('policy status goes from notice to a measured pace', () => {
 });
 
 test('graffiti: spreads when ignored, painting over leaves patches, proper cleaning keeps walls clear', () => {
-  const at = (level: number) => run(365, (s) => { s.s.money = 5e6; s.s.policy.graffiti = level; }), start = run(0).tagAvg(), none = at(0), buff = at(1), clean = at(2), patches = (s: Sim) => avg(s.s.b.map((b) => b.buff));
+  const at = (level: number) => run(365, (s) => { s.s.policy.graffiti = level; }), start = run(0).tagAvg(), none = at(0), buff = at(1), clean = at(2), patches = (s: Sim) => avg(s.s.b.map((b) => b.buff));
   console.log('graffiti start', start.toFixed(2), 'left alone', none.tagAvg().toFixed(2), 'painted over', buff.tagAvg().toFixed(2), 'cleaned', clean.tagAvg().toFixed(2), 'patches', patches(buff).toFixed(2));
   assert.ok(none.tagAvg() > start && buff.tagAvg() < start && clean.tagAvg() < buff.tagAvg());
   assert.ok(patches(buff) > 0.05 && patches(clean) < 0.01);
-  const s = run(0), i = s.s.b.reduce((m, b, k) => (b.tags > s.s.b[m].tags ? k : m), 0), money = s.s.money; assert.equal(s.cleanWalls(i), null); assert.ok(s.s.b[i].tags === 0 && s.s.money < money); assert.notEqual(s.cleanWalls(i), null);
+  const s = run(0), i = s.s.b.reduce((m, b, k) => (b.tags > s.s.b[m].tags ? k : m), 0), money = s.free(); assert.equal(s.cleanWalls(i), null); assert.ok(s.s.b[i].tags === 0 && s.free() < money); assert.notEqual(s.cleanWalls(i), null);
 });
 
-test('saves from before graffiti still load', () => {
-  const old = JSON.parse(JSON.stringify(run(30).s)); delete old.policy.graffiti; for (const b of old.b) { delete b.tags; delete b.buff; }
-  const s = new Sim(map, old); for (let i = 0; i < 40; i++) s.tickDay(); assert.ok(Number.isFinite(s.tagAvg()) && s.tagAvg() > 0 && Number.isFinite(s.s.money)); assert.ok(s.s.b.every((b) => Number.isFinite(b.tags) && Number.isFinite(b.buff)));
+test('saves from before graffiti and yearly budgets still load', () => {
+  const old = JSON.parse(JSON.stringify(run(30).s)); delete old.policy.graffiti; for (const k of ['budget', 'past', 'grants', 'taken']) delete old[k]; old.money = 123; old.policy.reno = 2; old.policy.roads = 3; for (const b of old.b) { delete b.tags; delete b.buff; delete b.rich; delete b.shops; }
+  const s = new Sim(map, old); for (let i = 0; i < 40; i++) s.tickDay(); assert.ok(Number.isFinite(s.tagAvg()) && s.tagAvg() > 0 && Number.isFinite(s.free()) && s.total() > 0 && s.s.policy.roads === 2 && !('reno' in s.s.policy)); assert.ok(s.s.b.every((b) => Number.isFinite(b.tags) && Number.isFinite(b.buff)));
 });

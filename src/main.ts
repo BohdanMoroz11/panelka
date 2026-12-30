@@ -13,9 +13,9 @@ import { Traffic } from './traffic.ts';
 import { People } from './people.ts';
 import { boundary, horizon, Sky } from './sky.ts';
 import { Controls } from './controls.ts';
-import { UI, type Pick } from './ui.ts';
+import { TAX_STEPS, UI, type Pick } from './ui.ts';
 
-const KEY = 'panelka-save-2', SPEED = [0, 0, 0.4, 1.6, 6]; // days per second
+const KEY = 'panelka-save-2', SPEED = [0, 0, 0.1, 0.4, 1.5]; // days per second: at 1x a year takes an hour
 const DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -41,7 +41,7 @@ async function main() {
 
   const N = map.buildings.length, mains: THREE.Mesh[] = [], details: THREE.Mesh[] = [], keys: string[] = [];
   const build = (i: number) => {
-    const b = sim.s.b[i], g = buildBuilding(map.buildings[i], b, occ, i, sim.worksDays(i)); g.main.settle(sf.y.bind(sf)); g.detail.settle(sf.y.bind(sf)); keys[i] = lookKey(b, sim.worksDays(i));
+    const b = sim.s.b[i], g = buildBuilding({ ...map.buildings[i], shops: map.buildings[i].shops?.map(([e, u, t], k) => [e, u, b.shops?.[k] ?? t]) }, b, occ, i, sim.worksDays(i)); g.main.settle(sf.y.bind(sf)); g.detail.settle(sf.y.bind(sf)); keys[i] = lookKey(b, sim.worksDays(i));
     if (mains[i]) { mains[i].geometry.dispose(); details[i].geometry.dispose(); mains[i].geometry = g.main.geometry(); details[i].geometry = g.detail.geometry(); } else { mains[i] = mesh(g.main.geometry()); mains[i].userData.b = i; details[i] = mesh(g.detail.geometry()); details[i].userData.b = i; }
   };
   for (let i = 0; i < N; i++) { build(i); if (i % 60 === 0) await progress(0.3 + (i / N) * 0.55, 'Stacking panels…'); }
@@ -70,6 +70,9 @@ async function main() {
       P.forEach((q, i) => { const j = (i + 1) % n, e = P[j], [ax, az] = out[i], [bx, bz] = out[j], w = 1.5, s = 0.2; quad([[q[0], 0.06, q[1]], [e[0], 0.06, e[1]], [e[0] + bx * w, 0.06, e[1] + bz * w], [q[0] + ax * w, 0.06, q[1] + az * w]], [0.95, 0.95, 0, 0]); const A = [q[0] + ax * s, q[1] + az * s], B = [e[0] + bx * s, e[1] + bz * s]; quad([[A[0], top + 0.55, A[1]], [B[0], top + 0.55, B[1]], [B[0], top - 0.5, B[1]], [A[0], top - 0.5, A[1]]], [0.95, 0.95, 0.2, 0.2]); });
       band.geometry.dispose(); band.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3)).setAttribute('a', new THREE.Float32BufferAttribute(a, 1)); }
   };
+  // Tax map: every building tinted by what it pays.
+  const taxMap = new THREE.Group(), taxMats = TAX_STEPS.map(([, c]) => new THREE.ShaderMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { c: { value: new THREE.Color(c).convertLinearToSRGB() } }, vertexShader: 'varying float l;void main(){l=.72+.28*max(0.,dot(normal,normalize(vec3(.35,.85,.4))));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float l;uniform vec3 c;void main(){gl_FragColor=vec4(c*l,1.);}' })); taxMap.visible = false; scene.add(taxMap);
+  const drawTaxes = () => { if (!taxMap.visible) return; mains.forEach((m, i) => { const o = (taxMap.children[i] ?? (taxMap.add(new THREE.Mesh()), taxMap.children[i])) as THREE.Mesh, t = sim.taxOf(i).total; o.geometry = m.geometry; o.matrixAutoUpdate = false; o.material = taxMats[TAX_STEPS.findIndex(([max]) => t < max)]; }); };
   const select = (p: Pick) => { if (JSON.stringify(p) !== JSON.stringify(ui.pick)) SEL.t.value = 1.6; ui.select(p); };
   const setSpeed = (n: number) => { if (n) last = n; speed = n; ui.update(speed, hour, ctl.walking); };
   const go = (n: Partial<Note>) => {
@@ -78,7 +81,7 @@ async function main() {
   };
   const ui: UI = new UI($('ui'), sim, {
     speed: setSpeed, hour: (h) => { hold = h !== null; if (h !== null) hour = h % 24; }, walk: () => (ctl.walking ? ctl.leave() : ctl.enter()), close: () => select(null), changed: () => ui.update(speed, hour, ctl.walking),
-    go, show: (k) => go(sim.example(k)),
+    taxes: (on) => { taxMap.visible = on; drawTaxes(); }, go, show: (k) => go(sim.example(k)),
     reset: () => { wiped = true; localStorage.removeItem(KEY); location.reload(); },
   });
   let wiped = false; const store = () => { if (!wiped) try { localStorage.setItem(KEY, JSON.stringify(sim.s)); } catch { /* storage full or blocked: keep playing */ } };
@@ -126,7 +129,7 @@ async function main() {
     sky.update(hour, doy, focus, r, cam.position);
     if (speed) { traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position); people.update(dt, time, sky.night, cam.position); }
     slow += dt; if (slow > 0.25) {
-      slow = 0; ui.update(speed, hour, ctl.walking); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
+      slow = 0; ui.update(speed, hour, ctl.walking); drawTaxes(); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
       for (const t of ground.root.children as THREE.Mesh[]) if (t.userData.lod) t.visible = t.geometry.boundingSphere!.center.distanceTo(cam.position) < 165 === (t.userData.lod === 'near');
       for (const t of parked.children as THREE.InstancedMesh[]) if (t.userData.lod) { const near = t.boundingSphere!.center.distanceTo(cam.position) < 95; t.visible = near === (t.userData.lod === 'near'); }
       const wk = digKey(); if (wk !== worksKey) { worksKey = wk; works.geometry.dispose(); works.geometry = roadworks(map, sim).geometry(); }

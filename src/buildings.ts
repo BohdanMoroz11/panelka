@@ -21,7 +21,7 @@ export const heightOf = (b: BState) => (b.build < 0 ? 0 : baseH(b.kind) + Math.m
 
 /** Everything the look depends on, quantised. When it changes the mesh is rebuilt. */
 export function lookKey(b: BState, worksDays: number): string {
-  return [b.kind, b.lv, Math.floor(b.cond * 8), Math.ceil(b.tags * 9), Math.ceil(b.buff * 5), Math.floor(b.chaos * 24), b.works === 'done' ? 'd' : b.works === 'works' ? 'w' + Math.floor((b.t / worksDays) * 10) : '', b.derelict ? 1 : 0, b.clean ? 1 : 0, b.build < 0 ? 'x' : Math.floor(b.build * 24)].join('|');
+  return [b.kind, b.lv, Math.floor(b.cond * 8), Math.ceil(b.tags * 9), Math.ceil(b.buff * 5), Math.floor(b.chaos * 24), b.works === 'done' ? 'd' : b.works === 'works' ? 'w' + Math.floor((b.t / worksDays) * 10) : '', b.derelict ? 1 : 0, b.clean ? 1 : 0, b.build < 0 ? 'x' : Math.floor(b.build * 24), b.shops?.join() ?? ''].join('|');
 }
 
 // Fresh paint after renovation: main wall, accent.

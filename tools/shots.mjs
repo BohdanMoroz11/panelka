@@ -11,10 +11,10 @@ const SCENES = {
   depot: { from: [-150, 75, -270], to: [-215, 0, -360] }, edge: { from: [380, 90, 380], to: [505, 0, 470] }, edgewalk: { from: [478, 5, 120], to: [512, 1, 80], fix: 1 },
   shop: { shop: 0 }, shop2: { shop: 5 }, shop3: { shop: 11 }, shopnight: { shop: 0, hour: 21.5 }, yards: { yard: 3 }, yards2: { yard: 40 }, yards3: { yard: 75 }, yards4: { yard: 101 }, stop: { stop: 2 }, car: { car: 1 }, works: { from: [40, 70, 10], to: [-60, 5, -120], policy: { roads: 3 }, skip: 75 },
   truck: { mode: 'truck' }, tram2: { mode: 'tram', far: 0.6 }, block: { block: 1 }, junction: { from: [330, 34, 78], to: [310, 0, 45] },
-  street2: { walk: [300, 300, 0.6, 0.06] }, streetlater: { walk: [30, 330, 1.5, 0.05], policy: { trucks: 5, roads: 3, greens: 3, reno: 3, balcony: 2, vacant: 1 }, money: 9e6, skip: 800 },
+  street2: { walk: [300, 300, 0.6, 0.06] }, streetlater: { walk: [30, 330, 1.5, 0.05], policy: { trucks: 5, roads: 2, greens: 3, balcony: 2, vacant: 1 }, busy: 1, skip: 800 },
   lots: { from: [-330, 46, -40], to: [-400, 0, -130] }, waste: { from: [-300, 26, 60], to: [-380, 0, -10] }, west: { from: [-260, 120, 120], to: [-420, 0, -60] }, houses: { from: [60, 62, 400], to: [0, 0, 330] }, houses2: { from: [-60, 40, 300], to: [-110, 0, 250] }, pick: { block: 1 }, pickroad: { from: [330, 60, 130], to: [300, 0, 50], sel: 12 }, tags: { tag: 1 }, tagsoff: { tag: 1, policy: { graffiti: 2 }, skip: 260 }, tagsbuff: { tag: 1, policy: { graffiti: 1 }, skip: 260 },
   worse: { bin: 0, pause: 1, policy: { trucks: 0, roads: 0, greens: 0 }, skip: 200 },
-  later: { from: [40, 70, 10], to: [-60, 5, -120], policy: { trucks: 5, roads: 3, greens: 3, reno: 3, balcony: 2, vacant: 1 }, money: 9e6, skip: 800 },
+  later: { from: [40, 70, 10], to: [-60, 5, -120], policy: { trucks: 5, roads: 2, greens: 3, balcony: 2, vacant: 1 }, busy: 1, skip: 800 },
 };
 setTimeout(() => { console.log("timed out"); process.exit(1); }, 85000).unref();
 const br = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });
@@ -28,7 +28,7 @@ for (const g of groups) {
   for (name of g) {
   const s = SCENES[name];
   const info = await p.evaluate((s) => {
-    const g = window.game; g.renderer.setAnimationLoop(null); g.ctl.update = g.camUpdate; g.ctl.leave(); g.setSpeed(2); g.select(null); g.setHour(s.hour ?? 10); for (const [k, v] of Object.entries(s.policy ?? {})) g.sim.setPolicy(k, v); if (s.money) g.sim.s.money = s.money; if (s.skip) g.skip(s.skip);
+    const g = window.game; g.renderer.setAnimationLoop(null); g.ctl.update = g.camUpdate; g.ctl.leave(); g.setSpeed(2); g.select(null); g.setHour(s.hour ?? 10); for (const [k, v] of Object.entries(s.policy ?? {})) g.sim.setPolicy(k, v); if (s.busy) for (let k = 0; k < 8; k++) { g.sim.s.budget.tax += 2e6; g.sim.launch('blocks', 10); g.sim.launch('streets', 15); g.skip(s.skip / 8); } else if (s.skip) g.skip(s.skip);
     if (s.bin !== undefined) { const i = g.sim.s.bins.map((b, i) => [b.fill, i]).filter(([, i]) => Math.abs(g.sim.binDefs[i].x) < 400 && Math.abs(g.sim.binDefs[i].z) < 400).sort((a, b) => b[0] - a[0])[s.bin][1], b = g.sim.binDefs[i]; s.walk = [b.x + Math.sin(b.rot) * 8 + 2, b.z + Math.cos(b.rot) * 8, b.rot, -0.05]; g.select({ bin: i }); }
     if (s.ped !== undefined) { const q = g.people.peds[s.ped]; s.walk = [q.x + 3, q.z + 3, 0.785, -0.1]; s.pause = 1; g.info = g.people.peds.filter((o) => Math.hypot(o.x - q.x, o.z - q.z) < 60).length; }
     if (s.shop !== undefined) { const L = []; g.sim.map.buildings.forEach((b) => (b.shops ?? []).forEach(([e, u, t]) => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l, x = q[0] + tx * u, z = q[1] + tz * u; if (t !== 'vacant' && Math.max(Math.abs(x), Math.abs(z)) < 450) L.push([x, z, tz, -tx]); })); const [x, z, nx, nz] = L[(s.shop * 17) % L.length]; s.from = [x + nx * 9 + nz * 4, 2.2, z + nz * 9 - nx * 4]; s.to = [x, 1.8, z]; s.fix = 1; }
