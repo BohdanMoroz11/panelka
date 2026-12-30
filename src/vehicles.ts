@@ -92,10 +92,12 @@ function build(c: Spec, far: boolean): THREE.BufferGeometry {
   // Levels: height fraction, how far nose, tail and flanks step back.
   const LV = bx ? [[0, 0.03, 0.03, 0.035], [0.12, 0.01, 0.01, 0.01], [0.62, 0, 0, 0], [0.66, 0, 0, 0.006], [0.95, 0.01, 0.01, 0.012], [1, 0.035, 0.03, 0.04]]
     : [[0, 0.11, 0.1, 0.075], [0.08, 0.04, 0.04, 0.03], [0.2, 0, 0, 0.012], [0.42, 0.0, 0.01, 0], [0.56, 0.03, 0.035, 0.004], [0.72, 0.045, 0.04, 0.012], [0.9, 0.1, 0.06, 0.034], [1, c.van ? 0.13 : 0.2, 0.09, 0.075]];
-  const lv = far ? LV.filter((_, i) => i !== 1 && i !== 4) : LV, plan = (l: number[]): Plan => ({ f: c.f - l[1], r: c.r + l[2], w: c.w - l[3], bow: c.bow, cr: c.cr }), half = (l: number[]) => st.map((s): V3 => { const [x, z] = place(s, plan(l)), lo = Math.max(c.low + (s[0] === 'S' ? 0 : 0.03), s[0] === 'S' ? arch(s[1]) : 0), hi = top(x); return [x, lo + (hi - lo) * l[0], z]; });
+  const lv = far ? LV.filter((_, i) => i !== 1 && i !== 4) : LV, plan = (l: number[]): Plan => ({ f: c.f - l[1], r: c.r + l[2], w: c.w - l[3], bow: c.bow, cr: c.cr }), half = (l: number[]) => st.map((s): V3 => { const p = plan(l), e = p.bow + p.cr + 0.004; let [x, z] = place(s, p); if (s[0] === 'S' && l[0] > 0.5) x = Math.max(p.r + e, Math.min(p.f - e, x)); /* stay behind the corners, or the surface folds over itself */ const lo = Math.max(c.low + (s[0] === 'S' ? 0 : 0.03), s[0] === 'S' ? arch(s[1]) : 0), hi = top(x); return [x, lo + (hi - lo) * l[0], z]; });
   const rows = lv.map((l) => ring(half(l))), n = st.length, col = (j: number) => (j < n - 1 ? n - 2 - j : j - n + 1);
   shell(b, rows, (i, j) => { const s = st[col(j)], low = lv[i][0] < 0.2; return [(plastic && (low || (s[0] !== 'S' && lv[i][0] < 0.42))) || (!plastic && !bx && lv[i][0] < 0.08) ? PL : W, (plastic && low) || lv[i][0] < 0.08 ? 0 : M.paint]; });
-  const lid = half(lv.at(-1)!), fr = far ? [1, 0, -1] : [1, 0.82, 0.42, 0, -0.42, -0.82, -1], crown = bx ? 0.015 : 0.045, cap = lid.map(([x, y, z]) => fr.map((q): V3 => [x, y + (1 - q ** 4) * crown * Math.min(1, z / 0.4) + (!bx && !far && x > c.c[0] && z > 0.4 && Math.abs(Math.abs(q) - 0.42) < 0.1 ? 0.012 : 0), z * q]));
+  // The bonnet and boot lid rise gently from their edge. Where the rear window comes down to the tail there is no lid to speak of.
+  const ease = (t: number) => { const k = Math.max(0, Math.min(1, t)); return k * k * (3 - 2 * k); }, swell = (x: number) => (x > 0 ? ease((c.f - 0.2 - x) / 0.75) : c.c[1] - c.r < 0.35 ? 0 : ease((x - c.r - 0.09) / 0.5));
+  const lid = half(lv.at(-1)!), fr = far ? [1, 0, -1] : [1, 0.82, 0.42, 0, -0.42, -0.82, -1], crown = bx ? 0.015 : 0.045, cap = lid.map(([x, y, z]) => fr.map((q): V3 => [x, y + (1 - q ** 4) * crown * swell(x), z * q]));
   shell(b, cap, () => [W, M.paint]);
   b.box((c.f + c.r) / 2, c.low + 0.02, 0, len - 0.5, 0.32, c.w * 2 - 0.42, D);
   for (const x of c.ax) b.box(x, c.low + 0.02, 0, 0.84, 0.68 - c.low, c.w * 2 - 0.5, D); // nothing to see through the wheel arches

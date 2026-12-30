@@ -1,4 +1,4 @@
-// Close-up pictures of the models: node tools/models.mjs <outdir> <sheet> [sheet...] (cars, carsback, car:0, big, people, walk, face, trees, autumn, plants)
+// Close-up pictures of the models: node tools/models.mjs <outdir> <sheet> [sheet...] (cars, carsback, fronts, backs, car:0, big, people, walk, face, trees, autumn, plants)
 import puppeteer from 'puppeteer-core';
 const [out, ...want] = process.argv.slice(2); setTimeout(() => { console.log('timed out'); process.exit(1); }, 45000).unref();
 const br = await puppeteer.launch({ executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', headless: true, args: ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] });

@@ -17,6 +17,7 @@ window.show = (what, az = 0.6) => {
   sc.children.filter((o) => o.isInstancedMesh || o.isGroup).forEach((o) => sc.remove(o)); let look = [0, 0.6, 0], d = 15, h = 3.4;
   if (what === 'cars' || what === 'carsback') { for (let t = 0; t < V.CAR_TYPES; t++) put(V.carGeometry(t), ((t % 4) - 1.5) * 3.1, t < 4 ? 1.8 : -4.2, (what === 'cars' ? -1 : 1) * 1.05, V.carColor(t, [0.63, 0.32, 0.1, 0.2, 0.7, 0.45, 0][t])); d = 17; h = 5; look = [0, 0.3, -0.6]; }
   if (what.startsWith('car:')) { const t = +what[4]; put(V.carGeometry(t), 0, 0, az, V.carColor(t, 0.6)); d = 8.2; h = 2; look = [0, 0.7, 0]; }
+  if (what === 'fronts' || what === 'backs') { const vm = V.vehicleMaterial(); for (let t = 0; t < V.CAR_TYPES - 1; t++) put(V.carGeometry(t), ((t % 3) - 1) * 3.3, t < 3 ? 2 : -3.4, (what === 'fronts' ? -1 : 1) * 1.05, t % 2 ? '#dfe0de' : '#1f355a', vm); d = 14; h = 9; look = [0, 0.4, -0.6]; }
   if (what === 'big') { put(V.busGeometry('trolley'), 0, 3, -0.45); put(V.busGeometry('bus'), 1, -3, Math.PI - 0.5); put(V.garbageTruck(), -9, -2, -0.6); d = 34; h = 9; look = [-1, 1, 0]; }
   if (what === 'people' && F) { F.sheet(put); d = 9; h = 1.7; look = [0, 0.9, 0]; }
   if (what === 'walk' && F) { F.sheet(put, true); d = 9; h = 1.5; look = [0, 0.9, 0]; }
