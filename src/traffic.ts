@@ -49,11 +49,11 @@ const CORNER = 1000, BRAKE = 2.8, FLEET = 190;
 const clash = (a: P[], b: P[]) => a.some(([x, z]) => b.some(([X, Z]) => (X - x) ** 2 + (Z - z) ** 2 < 3.6));
 class Vehicle {
   mode: Mode; g: Graph; len: number; vmax: number;
-  gates: Gate[] = []; way: Way | null = null; trip = false; loiter = false; held = false; lane = -1;
+  gates: Gate[] = []; way: Way | null = null; trip = false; loiter = false; held = false; lane = -1; cls = 4; /** Metres of way not drawn yet. */ gap = 0; short = 0;
   nodes: number[] = []; pts: { x: number; z: number; d: number }[] = []; plan: number[] = [];
   s = 0; v = 0; wait = 0; stuck = 0; x = 0; z = 0; dx = 1; dz = 0; site = -1; alive = false; color = 0; model = 0; salt: number; turn = 0; odo = 0; steer = 0;
   constructor(mode: Mode, g: Graph, len: number, vmax: number, salt: number) { this.mode = mode; this.g = g; this.len = len; this.vmax = vmax; this.salt = salt; }
-  start(n: number, plan: number[] = []) { this.nodes = [n]; this.pts = []; this.gates = []; this.plan = plan; this.trip = plan.length > 0; this.loiter = this.held = false; this.lane = -1; this.s = this.len; this.v = this.vmax * 0.6; this.stuck = 0; this.alive = this.extend(); if (this.alive) { while (this.pts.at(-1)!.d < this.len + 25 && this.extend()); this.place(); } }
+  start(n: number, plan: number[] = []) { this.nodes = [n]; this.pts = []; this.gates = []; this.plan = plan; this.trip = plan.length > 0; this.loiter = this.held = false; this.lane = -1; this.gap = this.short = 0; this.s = this.len; this.v = this.vmax * 0.6; this.stuck = 0; this.alive = this.extend(); if (this.alive) { while (this.pts.at(-1)!.d < this.len + 25 && this.extend()); this.place(); } }
   extend(): boolean {
     const cur = this.nodes.at(-1)!, prev = this.nodes.at(-2), links = this.g.out.get(cur) ?? [], [x, z] = this.g.pos.get(cur)!;
     let l: Link | undefined; if (this.trip && !this.plan.length && !this.loiter) return false;
@@ -70,19 +70,38 @@ class Vehicle {
     // Get into the right lane for the next turn, one lane at a time and only where there is room for it.
     const lanes = !l.ow ? 1 : l.c === 4 ? 3 : l.c === 3 ? 2 : 1, want = this.aim(cur, l.to, lanes), was = this.lane < 0 || (prev !== undefined && Math.abs(this.bend(prev, cur, l.to)) > 0.6) ? want : Math.min(this.lane, lanes - 1); this.lane = len > 16 ? was + Math.sign(want - was) : was;
     const off = this.mode === 'tram' ? 0 : laneOffset(l, was), end = this.mode === 'tram' ? 0 : laneOffset(l, this.lane);
-    const nx = -(Z - z) / len, nz = (X - x) / len, base = this.pts.at(-1)?.d ?? 0;
-    const inset = this.mode === 'tram' ? 0 : Math.min(len * 0.3, 2.2);
-    for (const t of inset ? [inset, len - inset] : this.pts.length ? [len] : [0, len]) { const f = t > len / 2 ? end : off, q = { x: x + ((X - x) * t) / len + nx * f, z: z + ((Z - z) * t) / len + nz * f, d: 0 }, o = this.pts.at(-1); q.d = o ? o.d + Math.hypot(q.x - o.x, q.z - o.z) : base; this.pts.push(q); }
-    if (this.way) this.gate(cur, l, len, inset);
+    const nx = -(Z - z) / len, nz = (X - x) / len, base = this.pts.at(-1)?.d ?? 0, w = this.way;
+    if (this.mode === 'tram') for (const t of this.pts.length ? [len] : [0, len]) this.push(x + ((X - x) * t) / len, z + ((Z - z) * t) / len, base);
+    else {
+      // Links inside a junction and very short pieces of street get no line of their own: the turn is one sweep from the street before to the street after.
+      const inner = !!w && len < 24 && w.key(cur) >= 0 && w.key(cur) === w.key(l.to); if (this.pts.length && (inner || (len < 7 && this.short + len < 9))) { if (!inner) this.short += len; this.gap += len; } else if (this.join(x + nx * off, z + nz * off, X + nx * end, Z + nz * end, Math.min(this.cls, l.c) < 2)) { this.cls = l.c; this.gap = this.short = 0; } else this.gap += len; if (w) this.gate(cur, l, len);
+    }
     this.nodes.push(l.to); if (this.nodes.length > 4) this.nodes.shift();
     return true;
   }
+  private push(x: number, z: number, base = 0) { const o = this.pts.at(-1); this.pts.push({ x, z, d: o ? o.d + Math.hypot(x - o.x, z - o.z) : base }); }
+  /** Adds the straight line S to T, led into by a smooth curve from wherever the way ends now. False if it is too short to turn into. */
+  private join(sx: number, sz: number, tx: number, tz: number, tight: boolean): boolean {
+    const p = this.pts, L = Math.hypot(tx - sx, tz - sz) || 0.01, ox = (tx - sx) / L, oz = (tz - sz) / L; if (p.length < 2) { this.push(sx, sz); this.push(tx, tz); return true; }
+    const E = p.at(-1)!; for (let m = p.length - 2; m > 1 && E.d - p[m].d < 12 && p[m - 1].d > this.s + 6; m--) { const [A, C] = [p[m - 1], p[m]], l1 = C.d - A.d || 0.01, l2 = E.d - C.d || 0.01; if (((C.x - A.x) * (E.x - C.x) + (C.z - A.z) * (E.z - C.z)) / (l1 * l2) < 0.975) break; p.splice(m, 1); } // nearly straight: use all of it
+    const B = p.at(-2)!, room = E.d - B.d || 0.01, ix = (E.x - B.x) / room, iz = (E.z - B.z) / room, sin = ix * oz - iz * ox, turn = Math.atan2(sin, ix * ox + iz * oz), rx = sx - E.x, rz = sz - E.z;
+    // Where the two lines meet, seen from E along the old line (a) and from S along the new one (b).
+    const a0 = (rx * oz - rz * ox) / sin, b0 = (rx * iz - rz * ix) / sin, sharp = Math.abs(turn) > 0.2 && Math.abs(turn) < 2.6 && a0 > 1.5 - room && a0 < 30 && b0 > -30 && b0 < L * 0.5;
+    if (Math.abs(turn) > 0.6 && this.gap < 30 && L < 18 && (sharp ? L * 0.8 - b0 < 4 : true)) return false;
+    // Left turns are wide, right turns stay close to the kerb, and turning back starts only past the tip of the median.
+    const a = sharp ? a0 : 0, b = sharp ? b0 : 0, back = Math.abs(turn) > 2.2, k = back ? 2 : turn > 0.6 ? (tight ? 5 : 6.5) : tight ? 7 : 10, most = room + a - 0.2, line = this.gates.reduce((m, g) => (g.d > B.d && g.d < E.d ? Math.min(m, E.d + a - g.d) : m), k), ka = Math.max(0.1, Math.min(most, Math.max(line, back ? 2 : 4.5))), kb = Math.max(0.1, Math.min(k, L * 0.8 - b));
+    p.pop(); const x0 = E.x + ix * (a - ka), z0 = E.z + iz * (a - ka), x1 = sx + ox * (b + kb), z1 = sz + oz * (b + kb), D = Math.hypot(x1 - x0, z1 - z0); this.push(x0, z0);
+    const ha = sharp ? ka * 0.58 : D * (Math.abs(turn) > 2 ? 0.8 : 0.38), hb = sharp ? kb * 0.58 : ha, n = Math.max(3, Math.ceil(D / 1.1)); for (let i = 1; i <= n; i++) { const t = i / n, u = 1 - t, q0 = u * u * u, q1 = 3 * u * u * t, q2 = 3 * u * t * t, q3 = t * t * t; this.push(q0 * x0 + q1 * (x0 + ix * ha) + q2 * (x1 - ox * hb) + q3 * x1, q0 * z0 + q1 * (z0 + iz * ha) + q2 * (z1 - oz * hb) + q3 * z1); }
+    this.push(tx, tz); return true;
+  }
+  /** Fastest comfortable speed for the bends ahead, braking gently towards them. */
+  bends(): number { let v = 99; const e = this.pts.at(-1)!.d; let [ax, az] = this.at(this.s - 1), [bx, bz] = this.at(this.s + 1); for (let d = 3; d <= 21 && this.s + d <= e; d += 2) { const [cx, cz] = this.at(this.s + d), t = Math.atan2((bx - ax) * (cz - bz) - (bz - az) * (cx - bx), (bx - ax) * (cx - bx) + (bz - az) * (cz - bz)), k = Math.abs(t) / 2; if (k > 0.015) v = Math.min(v, Math.sqrt(2.6 / k + 2 * 2 * Math.max(0, d - 2))); ax = bx; az = bz; bx = cx; bz = cz; } return Math.max(2.2, v); }
   /** Angle of a turn: left is negative, right positive. */
   private bend(a: number, b: number, c: number) { const [A, B, C] = [a, b, c].map((n) => this.g.pos.get(n)!), t = Math.atan2(C[1] - B[1], C[0] - B[0]) - Math.atan2(B[1] - A[1], B[0] - A[0]); return Math.atan2(Math.sin(t), Math.cos(t)); }
   /** The lane that suits the next turn: the outer one for a right turn, the inner one for a left turn. */
   private aim(a: number, b: number, lanes: number) { if (lanes < 2) return 0; let p = a, q = b, far = 0; for (const n of this.plan) { const t = this.bend(p, q, n); if (Math.abs(t) > 0.6) return t < 0 ? lanes - 1 : 0; const [x, z] = this.g.pos.get(q)!, [X, Z] = this.g.pos.get(n)!; far += Math.hypot(X - x, Z - z); if (far > 220) break; p = q; q = n; } return this.salt % lanes; }
-  private gate(a: number, l: Link, len: number, inset: number) {
-    const b = l.to, w = this.way!, end = this.pts.at(-1)!.d + inset, start = end - len, ja = w.key(a), jb = w.key(b); for (const g of this.gates) if (g.key === ja && ja >= 0 && ja !== jb && g.out === Infinity) g.out = start + Math.min(len, w.leave(a, b));
+  private gate(a: number, l: Link, len: number) {
+    const b = l.to, w = this.way!, end = this.pts.at(-1)!.d + this.gap, start = end - len, ja = w.key(a), jb = w.key(b); for (const g of this.gates) if (g.key === ja && ja >= 0 && ja !== jb && g.out === Infinity) g.out = start + Math.min(len, w.leave(a, b));
     for (const { at, cross } of w.crosses.get(a + '>' + b) ?? []) this.gates.push({ d: start + at - 3.1, key: -1, g: 0, plain: false, cross, from: 0, in: false, out: start + at + 2, wait: 0, pts: null });
     if (jb >= 0 && ja !== jb) { const e = w.ends.get(a + '>' + b); if (e) this.gates.push({ d: end - e.back - 0.6, key: jb, g: e.g, plain: jb >= CORNER, cross: null, from: w.id.get(e)! * 8 + this.lane, in: false, out: Infinity, wait: 0, pts: null }); }
     this.gates.sort((p, q) => p.d - q.d);
@@ -177,7 +196,7 @@ export class Traffic {
       if (c.trip) c.loiter = !!eye && Math.max(Math.abs(c.x), Math.abs(c.z)) < HALF - 10 && Math.hypot(eye.x - c.x, eye.z - c.z, eye.y ?? 0) < 70;
       let want = c.vmax; if (c.wait > 0) { c.wait -= dt; want = 0; }
       // Slow for corners.
-      const [ax, az] = c.at(c.s + 5), [hx, hz] = c.at(c.s), al = Math.hypot(ax - hx, az - hz) || 1; want *= clamp(((ax - hx) * c.dx + (az - hz) * c.dz) / al, 0.3, 1);
+      const [hx, hz] = c.at(c.s); if (c.mode === 'tram') { const [ax, az] = c.at(c.s + 5), al = Math.hypot(ax - hx, az - hz) || 1; want *= clamp(((ax - hx) * c.dx + (az - hz) * c.dz) / al, 0.3, 1); } else want = Math.min(want, c.bends());
       // Red lights, people on crossings, and everybody who goes first.
       c.held = false; while (c.gates.length && c.gates[0].out < c.s - c.len - 2) c.gates.shift();
       for (const g of c.gates) {

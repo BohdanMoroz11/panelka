@@ -40,7 +40,8 @@ export class Street {
     this.lamps.count = n; this.lamps.instanceMatrix.needsUpdate = true;
     for (const c of sim.s.cross) { const f = new Frame(c.x, c.z, c.tx, c.tz), lit = net.lightsAt(c, sim.s.jn) >= 0; if (!inMap(c.x, c.z)) continue;
       for (const s of [1, -1]) { const p = side(c.x + c.tx * 2.3 * s, c.z + c.tz * 2.3 * s, c.tx * s, c.tz * s, c.w / 2 + 0.7); if (!p) continue; if (c.t > 0) works(p); else if (!lit) { post(p, 2.7); walkSign(p, 2.3); } }
-      if (!c.t) for (let o = -c.w / 2 + 0.45; o < c.w / 2 - 0.2; o += 1) { const [x, , z] = f.at(0, 0, o); strips.push([x - c.tx * 1.6, z - c.tz * 1.6, x + c.tx * 1.6, z + c.tz * 1.6, 0.5, c.r + 1]); } }
+      const reach = (s: number) => { let o = c.w / 2 - 0.4; while (o < c.w / 2 + 2) { const [x, , z] = f.at(0, 0, o * s); if (this.sf.y(x, z) === 0) break; o += 0.2; } return o - 0.2; }; // to the kerb, also where a corner widens the street
+      if (!c.t) for (let o = -reach(-1) + 0.25, e = reach(1) - 0.2; o < e; o += 1) { const [x, , z] = f.at(0, 0, o); strips.push([x - c.tx * 1.6, z - c.tz * 1.6, x + c.tx * 1.6, z + c.tz * 1.6, 0.5, c.r + 1]); } }
     const set = (m: THREE.Mesh, g: THREE.BufferGeometry) => { m.geometry.dispose(); m.geometry = g; }; set(this.solid, b.geometry()); const live = sim.s.cross.filter((c) => !c.t); set(this.wedges, ramps(map, this.sf, live).geometry()); this.paint(strips); this.clear();
   }
   /** Nobody may park on a crossing. */
