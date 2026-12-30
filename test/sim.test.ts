@@ -127,3 +127,22 @@ test('dev mode skips end each stage the way waiting does', () => {
   const k = s.s.b.findIndex((q) => q.derelict); step({ b: k }, 1); assert.ok(!s.s.b[k].derelict);
   s.testMoney(3e6); s.launch('streets', 5); s.launch('bins', 2); assert.ok(s.finishWorks() >= 7); assert.ok(s.s.streets.every((q) => q.t === 0) && s.s.bins.every((q) => q.works === 0) && s.s.b.every((q) => q.build === 1)); assert.equal(s.s.bins.filter((q) => q.mode === 'underground').length >= 2, true); assert.equal(s.s.day, 0);
 });
+test('traffic: big streets carry more, and controls at junctions change the queues', () => {
+  const s = new Sim(map), flow = (c: number) => { let a = 0, l = 0; map.roads.forEach((r, i) => { if (r.c === c && !r.depot) { a += s.net.roadQ[i] * s.len[i]; l += s.len[i]; } }); return a / l; };
+  console.log('cars an hour by class', flow(1), flow(2), flow(3), flow(4)); assert.ok(flow(4) > flow(3) && flow(3) > flow(2) && flow(2) > flow(1));
+  assert.ok(map.roads.every((r, i) => r.c !== 4 || r.depot || s.len[i] < 80 || s.net.roadQ[i] > 40), 'no empty boulevards');
+  const j = s.worstJunction(), before = s.net.jWait[j], cost = s.controlCost(j, 2, 0), free = s.free(), year = s.upkeep(); assert.equal(s.s.jn[j].c, 0, 'the worst place has no signs yet');
+  assert.equal(s.setControl(j, 2), null); assert.ok(free - s.free() >= cost); for (let i = 0; i < 10; i++) s.tickDay(); assert.equal(s.s.jn[j].c, 0, 'lights take time'); for (let i = 0; i < 12; i++) s.tickDay();
+  assert.equal(s.s.jn[j].c, 2); assert.equal(s.upkeep(), year + 5000, 'lights cost money every year'); assert.ok(s.net.jWait[j] < before / 2, `${before} to ${s.net.jWait[j]}`);
+  assert.equal(s.setControl(j, 0), null); for (let i = 0; i < 22; i++) s.tickDay(); assert.equal(s.s.jn[j].c, 0); assert.equal(s.upkeep(), year);
+});
+test('crossings: they matter on busy streets, hardly on quiet ones', () => {
+  const s = new Sim(map); s.testMoney(1e6); const d0 = s.danger(), w = s.worstWalk(), r = map.roads[w], k = Math.floor(r.p.length / 2), at: [number, number] = [(r.p[k][0] + r.p[k - 1][0]) / 2, (r.p[k][1] + r.p[k - 1][1]) / 2], n = s.crossingPlan(...at, w).length, risk = s.net.risk[w];
+  assert.ok(n > 0); assert.equal(s.addCrossing(...at, w), null); s.skips({ cross: s.s.cross.length - 1 })[0][1](); assert.ok(s.net.risk[w] < risk * 0.9, 'a new crossing makes the street safer'); assert.ok(s.danger() < d0 + 0.03, 'and does not just move the danger elsewhere');
+  const quiet = s.s.cross.findIndex((c) => s.crossingKind(c) === 'quiet'), qr = s.s.cross[quiet].r, q0 = s.net.risk[qr]; assert.equal(s.removeCrossing(quiet), null); assert.ok(s.net.risk[qr] - q0 < 0.12, 'a quiet street does without');
+  const busy = s.s.cross.findIndex((c) => Math.hypot(c.x - at[0], c.z - at[1]) < 3), b0 = s.net.risk[w]; assert.equal(s.removeCrossing(busy), null); assert.ok(s.net.risk[w] > b0 + 0.03, 'a busy street does not');
+});
+test('bad traffic makes the district worse, and old saves get their streets', () => {
+  const bad = run(200, (s) => { for (const q of s.s.jn) { q.c = q.next = 0; } s.s.cross = []; }), same = run(200); assert.ok(bad.jam() > same.jam() + 0.05 && bad.danger() > same.danger()); assert.ok(bad.s.approval < same.s.approval - 0.01); assert.ok(avg(map.buildings.map((_, i) => bad.disturbed(i))) > avg(map.buildings.map((_, i) => same.disturbed(i))));
+  const old = JSON.parse(JSON.stringify(same.s)); delete old.jn; delete old.cross; delete old.jams; const s = new Sim(map, old); assert.equal(s.s.jn.length, s.net.junctions.length); assert.ok(s.s.cross.length > 50); s.tickDay();
+});

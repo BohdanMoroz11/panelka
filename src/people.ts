@@ -6,9 +6,12 @@ import { h, pick, lerp } from './rng.ts';
 import { HALF, type CityMap, type Occupancy, type P } from './map.ts';
 import { Graph } from './traffic.ts';
 import type { Ground } from './ground.ts';
+import type { Traffic } from './traffic.ts';
+import type { Sim } from './sim.ts';
+import type { Cross } from './net.ts';
 
 const TOP = ['#2d3440', '#7a2f35', '#4a5a3f', '#1f1f24', '#8a7a5f', '#365a7a', '#b5a58a', '#c25a3a', '#5a4a6a', '#d8d4c8', '#3a6a5a'], LEG = ['#22283a', '#2b2b2b', '#4a4438', '#33425a', '#6a6050'];
-interface Ped { m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number; y: number }
+interface Ped { m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number; y: number; /** Seconds spent waiting at a kerb, and where along the street to change sides. */ kerb: number; flip: number }
 /** One look: a detailed mesh for people close by, a simple one for the rest. */
 interface Kind { near: THREE.InstancedMesh; far: THREE.InstancedMesh; a: ReturnType<typeof dress>; b: ReturnType<typeof dress>; col: Float32Array }
 const NEAR = 34, MAXNEAR = 60;
@@ -26,7 +29,7 @@ export class People {
       this.kinds.push({ near: A.im, far: B.im, a: A.d, b: B.d, col });
       const nodes = [...this.g.pos.keys()].filter((k) => { const [x, z] = this.g.pos.get(k)!; return Math.abs(x) < 495 && Math.abs(z) < 495 && (this.g.out.get(k)?.length ?? 0) > 0; });
       for (let i = 0; i < n; i++) {
-        const salt = m * 1000 + i, a = pick(nodes, h(salt, 4)), p: Ped = { m, i, a, b: a, prev: -1, t: 0, len: 0, v: (PEOPLE[m]?.v ?? 1.5) * (0.8 + h(salt, 5) * 0.45), side: h(salt, 6) < 0.5 ? -1 : 1, x: 0, z: 0, dir: 0, ph: h(salt, 7) * 6, go: 0, still: false, salt, turn: 0, out: h(salt, 8) - 0.5, tint: 0.8 + h(salt, 15) * 0.27, y: 0 };
+        const salt = m * 1000 + i, a = pick(nodes, h(salt, 4)), p: Ped = { m, i, a, b: a, prev: -1, t: 0, len: 0, v: (PEOPLE[m]?.v ?? 1.5) * (0.8 + h(salt, 5) * 0.45), side: h(salt, 6) < 0.5 ? -1 : 1, x: 0, z: 0, dir: 0, ph: h(salt, 7) * 6, go: 0, still: false, salt, turn: 0, out: h(salt, 8) - 0.5, tint: 0.8 + h(salt, 15) * 0.27, y: 0, kerb: 0, flip: -1 };
         const spot = m < DOG && h(salt, 9) < 0.2 ? pick(benches, h(salt, 10)) : null;
         if (spot && spot.length) { p.still = true; const sa = h(salt, 11) * 6.28, sd = 1.05 + h(salt, 12) * 0.9; p.x = spot[0] + Math.cos(sa) * sd; p.z = spot[1] + Math.sin(sa) * sd; p.dir = Math.atan2(-(spot[1] - p.z), spot[0] - p.x); if (occ.near(p.x, p.z, 0.4)) p.still = false; }
         if (!p.still) { [p.x, p.z] = this.g.pos.get(a)!; this.next(p); p.t = h(salt, 13) * p.len; const q = this.target(p); p.x = q[0]; p.z = q[1]; this.face(p); }
@@ -43,10 +46,35 @@ export class People {
     this.birds = new THREE.InstancedMesh(b.geometry(), bm, this.flocks.length * 14); this.birds.frustumCulled = false; this.birds.castShadow = true; this.root.add(this.birds);
     this.wings = new THREE.InstancedMesh(w.geometry(), bm, this.birds.count); this.wings.frustumCulled = false; this.root.add(this.wings);
   }
+  // ---- getting across the street ----
+  private shut = new Set<string>(); private cuts: { k: string; x: number; z: number; road: number }[] | null = null; private spots = new Map<string, number[]>(); private lively = new Set<string>(); private grid = new Map<number, Cross[]>(); private extra: number[] = []; private seen = '';
+  /** Where people get across now: at crossings, and anywhere else only while the street is quiet. */
+  private streets(sim: Sim, map: CityMap) {
+    const live = sim.s.cross.filter((c) => !c.t), key = live.map((c) => c.x.toFixed(1) + c.z.toFixed(1)).join() + sim.net.roadQ.reduce((a, q, i) => a + (q > 350 ? i : 0), 0); if (key === this.seen) return; this.seen = key;
+    if (!this.cuts) { this.cuts = []; const big = map.roads.map((r, i) => ({ r, i })).filter(({ r }) => r.c >= 3 && !r.depot); for (const f of map.foot) for (let i = 1; i < f.p.length; i++) { const [a, b] = [f.p[i - 1], f.p[i]]; for (const { r, i: road } of big) for (let k = 1; k < r.p.length; k++) { const [c, d] = [r.p[k - 1], r.p[k]], den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0]); if (Math.abs(den) < 1e-6) continue; const t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den, u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den; if (t >= 0 && t <= 1 && u >= 0 && u <= 1) this.cuts.push({ k: f.n[i - 1] + '>' + f.n[i], x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, road }, { k: f.n[i] + '>' + f.n[i - 1], x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t, road }); } } }
+    this.shut.clear(); for (const c of this.cuts) if (sim.net.roadQ[c.road] > 350 && !live.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 9)) this.shut.add(c.k);
+    this.grid.clear(); for (const c of live) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const k = (Math.floor(c.x / 16) + i) * 1000 + Math.floor(c.z / 16) + j; if (!this.grid.has(k)) this.grid.set(k, []); this.grid.get(k)!.push(c); }
+    this.spots.clear(); this.lively.clear(); map.roads.forEach((r, ri) => { if (r.c > 3 || r.depot) return; for (let i = 1; i < r.p.length; i++) { const [a, b] = [r.p[i - 1], r.p[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = r.n[i - 1] + '>' + r.n[i], back = r.n[i] + '>' + r.n[i - 1]; if (sim.net.roadQ[ri] > 220) { this.lively.add(k); this.lively.add(back); } for (const c of live) if (c.r === ri) { const u = ((c.x - a[0]) * (b[0] - a[0]) + (c.z - a[1]) * (b[1] - a[1])) / l; if (u < 0 || u > l || Math.hypot(a[0] + ((b[0] - a[0]) * u) / l - c.x, a[1] + ((b[1] - a[1]) * u) / l - c.z) > 0.5) continue; for (const [q, v] of [[k, u], [back, l - u]] as const) { if (!this.spots.has(q)) this.spots.set(q, []); this.spots.get(q)!.push(v); } } } });
+    // New crossings on the boulevards get a way to them from the nearest paths on both sides.
+    for (const p of this.peds) if (p.a < 0 || p.b < 0) { const n = p.a >= 0 ? p.a : p.b >= 0 ? p.b : this.extra[0]; p.a = p.b = n; p.len = 0; }
+    for (const n of this.extra) this.g.out.set(n, this.g.out.get(n)!.filter((l) => l.to >= 0)); this.extra = []; for (const n of [...this.g.pos.keys()]) if (n < 0) { this.g.pos.delete(n); this.g.out.delete(n); }
+    const done = new Set<Cross>(); let id = -1; for (const c of live) { if (done.has(c) || map.roads[c.r].c < 3) continue; const all = sim.net.twins(c, live); all.forEach((q) => done.add(q)); if (this.cuts.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 9)) continue;
+      const u = all.map((q) => (q.x - c.x) * -c.tz + (q.z - c.z) * c.tx), at = (d: number): P => [c.x - c.tz * d, c.z + c.tx * d], A = at(Math.min(...u) - c.w / 2 - 1.2), B = at(Math.max(...u) + c.w / 2 + 1.2);
+      const join = (q: P, s: number) => { let n = -1, bd = 60; for (const [k, p] of this.g.pos) { if (k < 0) continue; const d = Math.hypot(p[0] - q[0], p[1] - q[1]); if (d >= bd || ((p[0] - q[0]) * -c.tz + (p[1] - q[1]) * c.tx) * s < -1) continue; let free = true; for (let t = 0.1; t < 1; t += 0.1) if (this.occ.at(q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t) >= 0) { free = false; break; } if (free) { bd = d; n = k; } } return n; }, a = join(A, -1), b = join(B, 1); if (a < 0 || b < 0) continue;
+      const na = id--, nb = id--, l = { to: 0, w: 2, c: 1, ow: false }; this.g.pos.set(na, A); this.g.pos.set(nb, B); for (const [p, q] of [[a, na], [na, nb], [nb, b]]) { this.g.link(p, q, l); this.g.link(q, p, l); } this.extra.push(a, b); }
+  }
+  private crossAt(x: number, z: number) { return this.grid.get(Math.floor(x / 16) * 1000 + Math.floor(z / 16))?.find((c) => { const a = x - c.x, b = z - c.z; return Math.abs(a * c.tx + b * c.tz) < 3.4 && Math.abs(a * c.tz - b * c.tx) < c.w / 2 + 2; }); }
+  /** Stops at the kerb until it is safe. Returns false while waiting. */
+  private mayStep(p: Ped, t: Traffic, dt: number): boolean {
+    const on = this.gr.road(p.x, p.z), fx = p.x + Math.cos(p.dir) * 1.1, fz = p.z - Math.sin(p.dir) * 1.1, to = on < 0 ? this.gr.road(fx, fz) : -1; if (on < 0 && to < 0) { p.kerb = 0; return true; }
+    const c = this.crossAt(p.x, p.z), count = () => c && t.feet.set(c, (t.feet.get(c) ?? 0) + 1); if (on >= 0) { count(); return true; }
+    const lit = c ? t.walk(c) : null; if (lit === null) count(); const safe = lit === null ? !t.threat(fx + Math.cos(p.dir) * 2, fz - Math.sin(p.dir) * 2, c ? 1.6 : 3.2) : lit && !t.threat(fx, fz, 1.2); if (safe) { p.kerb = 0; return true; }
+    p.kerb += dt; if (p.kerb > (c ? 45 : 14)) { p.kerb = 0; if (c) return true; [p.a, p.b] = [p.b, p.a]; p.t = p.len - p.t; p.side = -p.side as 1 | -1; } return false;
+  }
   private next(p: Ped) {
-    const ls = this.g.out.get(p.b) ?? [], f = ls.filter((l) => l.to !== p.a), c = f.length ? f : ls; if (!c.length) return;
+    const all = this.g.out.get(p.b) ?? [], some = this.shut.size ? all.filter((l) => !this.shut.has(p.b + '>' + l.to)) : all, ls = some.length ? some : all, f = ls.filter((l) => l.to !== p.a), c = f.length ? f : ls; if (!c.length) return;
     const l = c[Math.floor(h(p.salt, p.turn++, 21) * c.length)]; p.a = p.b; p.b = l.to; const [x, z] = this.g.pos.get(p.a)!, [X, Z] = this.g.pos.get(p.b)!; p.len = Math.hypot(X - x, Z - z); p.t = 0;
-    p.prev = l.c > 1 ? l.w / 2 + 1.75 : 0; // sidewalk offset on streets, none on footpaths
+    { const k = p.a + '>' + p.b, s = this.spots.get(k), r = h(p.salt, p.turn, 27); p.flip = l.c < 2 ? -1 : s ? (r < 0.45 ? s[Math.floor(h(p.salt, p.turn, 28) * s.length)] : -1) : !this.lively.has(k) && r < 0.12 ? p.len * (0.2 + r * 5) : -1; } p.prev = l.c > 1 ? l.w / 2 + 1.75 : 0; // sidewalk offset on streets, none on footpaths
     if (Math.max(Math.abs(X), Math.abs(Z)) > 505) { p.b = p.a; p.a = l.to; }
   }
   /** Point on this person's side of the way, `ahead` metres past where they are. */
@@ -55,6 +83,7 @@ export class People {
   /** Turn towards a point a little ahead and walk the way you face. Legs move exactly as far as the body does. */
   private stroll(p: Ped, dt: number, close: boolean) {
     const [ax, az] = this.g.pos.get(p.a)!, [bx, bz] = this.g.pos.get(p.b)!, l = p.len || 1; p.t = ((p.x - ax) * (bx - ax) + (p.z - az) * (bz - az)) / l;
+    if (p.flip >= 0 && p.t >= p.flip - 0.8) { p.side = -p.side; p.flip = -1; }
     const [tx, tz] = this.target(p, 1.6), left = Math.hypot(tx - p.x, tz - p.z); if (p.t > p.len - 0.3 || (p.t + 1.6 >= p.len && left < 0.8)) this.next(p);
     const want = Math.atan2(-(tz - p.z), tx - p.x), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)); let turn = wrap(want - p.dir);
     if (close) { const free = (a: number) => { const x = p.x + Math.cos(a) * 0.75, z = p.z - Math.sin(a) * 0.75; return !this.occ.blocked(x, z, 0.18); }; if (!free(p.dir + turn)) { const s = h(p.salt, 40) < 0.5 ? 1 : -1; for (const o of [0.6, -0.6, 1.15, -1.15]) if (free(p.dir + turn + o * s)) { turn = wrap(turn + o * s); break; } } }
@@ -70,13 +99,14 @@ export class People {
     let close = 0; for (const p of this.peds) if (Math.hypot(p.x - cam.x, p.z - cam.z) < 130) close++;
     for (let k = 0; k < 12 && close < Math.min(150, this.near.length * 2); k++) { const p = this.peds[this.turnover++ % this.peds.length]; if (p.still || Math.hypot(p.x - cam.x, p.z - cam.z) < 150) continue; p.a = p.b = pick(this.near, h(this.turnover, 77)); [p.x, p.z] = this.g.pos.get(p.a)!; this.next(p); p.t = h(this.turnover, 78) * p.len; [p.x, p.z] = this.target(p); this.face(p); p.go = 1; close++; }
   }
-  update(dt: number, time: number, night: number, cam: { x: number; z: number; y: number }) {
-    this.gather(dt, cam);
+  update(dt: number, time: number, night: number, cam: { x: number; z: number; y: number }, sim: Sim, traffic: Traffic) {
+    this.streets(sim, sim.map); this.gather(dt, cam); traffic.feet.clear();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), s = new THREE.Vector3();
     for (const k of this.kinds) k.near.count = k.far.count = 0;
     for (const p of this.peds) {
       const isDog = p.m === PEOPLE.length, asleep = h(p.salt, 30) < night * 0.72, size = (PEOPLE[p.m]?.tall ?? 1) * (0.95 + h(p.salt, 14) * 0.1), away = Math.hypot(p.x - cam.x, p.z - cam.z, cam.y);
-      if (!p.still) {
+      if (!p.still && !asleep && !this.mayStep(p, traffic, dt)) p.go *= Math.exp(-dt * 9);
+      else if (!p.still) {
         if (isDog && h(p.salt, Math.floor(time / 9 + p.salt)) < 0.35) p.go *= Math.exp(-dt * 5); // a dog stops to sniff
         else p.ph += (this.stroll(p, dt, away < 60) / size) * (isDog ? DOG_STEP : STEP);
       }

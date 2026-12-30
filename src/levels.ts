@@ -48,8 +48,8 @@ export function terrain(map: CityMap, sf: Surface, mat: THREE.Material): THREE.G
   return root;
 }
 
-/** Asphalt and concrete wedges where feet, prams and cars get over the kerb. */
-export function ramps(map: CityMap, sf: Surface, zebras: { x: number; z: number; tx: number; tz: number; w: number }[]): Builder {
+/** Asphalt and concrete wedges where feet, prams and cars get over the kerb: at the given crossings, or everywhere else. */
+export function ramps(map: CityMap, sf: Surface, zebras: { x: number; z: number; tx: number; tz: number; w: number }[] | null): Builder {
   const b = new Builder(), done: P[] = [], low = (x: number, z: number) => sf.y(x, z) < 0;
   /** Kerb at (x,z), going down towards (nx,nz). */
   const wedge = (x: number, z: number, nx: number, nz: number, w: number, run: number, gap: number) => {
@@ -64,8 +64,9 @@ export function ramps(map: CityMap, sf: Surface, zebras: { x: number; z: number;
   const along = (p: P[], w: number, run: number, gap: number) => { for (let i = 0; i + 1 < p.length; i++) { const l = Math.hypot(p[i + 1][0] - p[i][0], p[i + 1][1] - p[i][1]); if (l < 0.3) continue; const dx = (p[i + 1][0] - p[i][0]) / l, dz = (p[i + 1][1] - p[i][1]) / l, end = l + (i + 2 === p.length ? 2 : 0); let was = low(p[i][0] - dx * (i ? 0 : 2), p[i][1] - dz * (i ? 0 : 2)); for (let d = i ? 0 : -2; d < end; d += 0.1) { const x = p[i][0] + dx * d, z = p[i][1] + dz * d, now = low(x, z); if (now !== was) square(x, z, now ? 1 : -1, dx, dz, w, run, gap); was = now; } } };
   // The wedge follows the kerb, not the path, unless the two are far from square.
   const square = (x: number, z: number, s: number, dx: number, dz: number, w: number, run: number, gap: number) => { const e = 0.7, g = (X: number, Z: number) => sf.lin(sf.low, X, Z); let nx = g(x - e, z) - g(x + e, z), nz = g(x, z - e) - g(x, z + e); const l = Math.hypot(nx, nz); if (l < 0.3) return; nx /= l; nz /= l; if ((nx * dx + nz * dz) * s < 0.6) return; let d = 1; if (!low(x + nx * d, z + nz * d)) return; while (d > -0.6 && low(x + nx * d, z + nz * d)) d -= 0.03; wedge(x + nx * d, z + nz * d, nx, nz, w, run, gap); };
-  for (const r of map.roads) if (r.depot) along(r.p, r.w, 1.1, 5);
-  for (const q of zebras) for (const s of [1, -1]) { const nx = -q.tz * s, nz = q.tx * s; for (let d = q.w / 2 - 1; d < q.w / 2 + 2.5; d += 0.1) if (!low(q.x + nx * d, q.z + nz * d)) { square(q.x + nx * d, q.z + nz * d, -1, nx, nz, 1.9, 0.5, 2.6); break; } }
+  if (!zebras) for (const r of map.roads) if (r.depot) along(r.p, r.w, 1.1, 5);
+  for (const q of zebras ?? []) for (const s of [1, -1]) { const nx = -q.tz * s, nz = q.tx * s; for (let d = q.w / 2 - 1; d < q.w / 2 + 2.5; d += 0.1) if (!low(q.x + nx * d, q.z + nz * d)) { square(q.x + nx * d, q.z + nz * d, -1, nx, nz, 1.9, 0.5, 2.6); break; } }
+  if (zebras) return b;
   for (const f of map.paths) if (f.use !== 'front' && f.use !== 'shop') along(f.p, Math.max(1.1, f.w), f.w > 2 ? 0.6 : 0.42, 2.8);
   map.foot.forEach((f, i) => { if (h(i, 17) < 0.7) along(f.p, Math.min(1.7, Math.max(1.1, f.w)), 0.45, 3); });
   return b;

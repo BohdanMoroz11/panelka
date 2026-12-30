@@ -29,7 +29,7 @@ function ring(geom) {
 
 const nodeIdx = new Map();
 const nid = (id) => { if (!nodeIdx.has(id)) nodeIdx.set(id, nodeIdx.size); return nodeIdx.get(id); };
-const map = { name: AREA.name, buildings: [], roads: [], foot: [], tram: [], rail: [], areas: [], trees: [], bins: [], lamps: [], benches: [], crossings: [], stops: [], fences: [], estates: [] };
+const map = { name: AREA.name, buildings: [], roads: [], foot: [], tram: [], rail: [], areas: [], trees: [], bins: [], lamps: [], benches: [], crossings: [], stops: [], fences: [], estates: [], signals: [] };
 const shops = [], rawStops = [];
 /** Owner of a piece of land, as far as its tags tell. Buildings standing on it (`h`) belong to the same owner. */
 function estate(t) {
@@ -59,6 +59,7 @@ for (const e of raw) {
     else if (t.highway === 'street_lamp') map.lamps.push(p);
     else if (t.amenity === 'bench') map.benches.push(p);
     else if (t.highway === 'crossing') map.crossings.push(p);
+    if (t.highway === 'traffic_signals') map.signals.push(p);
     else if (t.highway === 'bus_stop' || t.railway === 'tram_stop') rawStops.push({ p, tram: t.railway ? 1 : 0 });
     if (t.shop) shops.push({ p, t: t.shop });
     else if (['pharmacy', 'fast_food', 'cafe', 'restaurant', 'bar', 'dentist', 'bank', 'pub'].includes(t.amenity)) shops.push({ p, t: t.amenity });

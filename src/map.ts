@@ -12,6 +12,8 @@ export interface BinDef { x: number; z: number; rot: number; main: 0 | 1; street
 export interface CityMap {
   name: string; buildings: BuildingDef[]; roads: Road[]; foot: { n: number[]; p: P[]; w: number; steps?: 1; s?: Surf; x?: 1 }[];
   /** Land whose owner is known. */
+  /** Real traffic lights. */
+  signals: P[];
   estates: (Owner & { use: string; p: P[] })[];
   tram: { n: number[]; p: P[] }[]; rail: { p: P[] }[]; areas: { a: 'grass' | 'play' | 'concrete' | 'lot'; p: P[] }[];
   /** Access to doors, gates and shops: belongs to no street, so nobody maintains it. */
@@ -51,7 +53,7 @@ export class Occupancy {
   }
   /** Parked cars and containers: walkers go around them, everything else ignores them. */
   solid = new Uint8Array(Occupancy.N * Occupancy.N);
-  addSolid(x: number, z: number, hw: number, hd: number, rot: number) { const c = Math.cos(rot), s = -Math.sin(rot); for (let u = -hw; u <= hw; u += 0.35) for (let v = -hd; v <= hd; v += 0.35) { const i = Math.floor((x + c * u - s * v + HALF) * 2), j = Math.floor((z + s * u + c * v + HALF) * 2); if (i >= 0 && j >= 0 && i < Occupancy.N && j < Occupancy.N) this.solid[j * Occupancy.N + i] = 1; } }
+  addSolid(x: number, z: number, hw: number, hd: number, rot: number, on: 0 | 1 = 1) { const c = Math.cos(rot), s = -Math.sin(rot); for (let u = -hw; u <= hw; u += 0.35) for (let v = -hd; v <= hd; v += 0.35) { const i = Math.floor((x + c * u - s * v + HALF) * 2), j = Math.floor((z + s * u + c * v + HALF) * 2); if (i >= 0 && j >= 0 && i < Occupancy.N && j < Occupancy.N) this.solid[j * Occupancy.N + i] = on; } }
   isSolid(x: number, z: number) { const i = Math.floor((x + HALF) * 2), j = Math.floor((z + HALF) * 2); return i >= 0 && j >= 0 && i < Occupancy.N && j < Occupancy.N && this.solid[j * Occupancy.N + i] === 1; }
   blocked(x: number, z: number, r: number) { if (this.near(x, z, r)) return true; for (let a = 0; a < 8; a++) if (this.isSolid(x + Math.cos(a * 0.785) * r, z + Math.sin(a * 0.785) * r)) return true; return false; }
   heightAt(x: number, z: number): number { return this.height[this.at(x, z) + 1]; }

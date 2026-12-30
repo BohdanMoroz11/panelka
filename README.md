@@ -22,7 +22,7 @@ The pale model city beyond the green line is outside your district.
 
 ## What is real and what is made up
 
-Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, budgets, most property owners and every shop sign are invented by the game. It makes no claim about any real building.
+Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, traffic volumes, priority signs, budgets, most property owners and every shop sign are invented by the game. It makes no claim about any real building.
 
 ## How it fits together
 
@@ -34,7 +34,9 @@ Building footprints, streets, tram tracks, crossings, shop locations and most ga
 - `src/industry.ts`: what stands in storage lots and on waste ground.
 - `src/surface.ts`, `src/ground.ts`: which street owns each spot, and how its material and wear are drawn.
 - `src/material.ts`: the shader for concrete, plaster, windows, shop interiors and grime.
-- `src/traffic.ts`, `src/people.ts`: everything that moves.
+- `src/net.ts`: traffic as numbers. Every trip picks its quickest way, so queues, junction controls and crossings change who drives where.
+- `src/control.ts`: traffic lights, signs, stop lines and crossings on the street.
+- `src/traffic.ts`, `src/people.ts`: everything that moves. Cars drive real trips from `net.ts`, obey lights and signs, and stop for people.
 - With the dev server running, `node tools/playtest.mjs` plays the game with real input and `node tools/shots.mjs <dir> <scene>` takes screenshots. Both expect Chrome on macOS.
 
 ## Data licence

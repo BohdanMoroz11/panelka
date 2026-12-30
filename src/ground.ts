@@ -9,8 +9,9 @@ import { terrain } from './levels.ts';
 import { h } from './rng.ts';
 
 export interface Kind { road: boolean; walk: boolean; grass: boolean; hard: boolean }
-export interface Zebra { x: number; z: number; tx: number; tz: number; w: number }
-export interface Ground { /** Invisible plane for clicks. */ mesh: THREE.Mesh; root: THREE.Group; marks: THREE.Mesh; zebras: Zebra[]; /** Height underfoot. */ y(x: number, z: number): number; update(sim: Sim): void; kind(x: number, z: number): Kind }
+/** A painted line from (x0,z0) to (x1,z1): width, and 1 + the road it lies on. */
+export type Strip = [x0: number, z0: number, x1: number, z1: number, w: number, id: number];
+export interface Ground { /** Invisible plane for clicks. */ mesh: THREE.Mesh; root: THREE.Group; marks: THREE.Group; /** Repaints crossings and stop lines. */ paint(s: Strip[]): void; /** Index of the street whose carriageway is here, or -1. */ road(x: number, z: number): number; /** Height underfoot. */ y(x: number, z: number): number; update(sim: Sim): void; kind(x: number, z: number): Kind }
 const ROADMAT = { asphalt: 0, sett: 1, concrete: 2, dirt: 3, tiles: 4 };
 
 export function makeGround(map: CityMap, lamps: P[], sf: Surface, owners: Owners, shops: P[] = []): Ground {
@@ -136,7 +137,8 @@ if(uSel>.5){ float onR=step(abs(rid-uSel),.1)*road, onW=step(abs(wid-uSel),.1)*i
 // a piece of land you clicked: a ring around the spot
 if(uAt.z>.5){ float ar=abs(length(vP-uAt.xy)-2.2); c=mix(c,vec3(.75,.55,.18),(1.-smoothstep(.16,.16+max(fwidth(ar),.05),ar))*uSelT*in1); }
 // who owns the land: flat colours, streets a little paler, a thin line where one owner's land meets another's
-if(uOwn>.5){ vec3 o=texture2D(tO,q).rgb; float top=max(o.r,max(o.g,o.b)); vec3 oc=o.r>=top?uOc[0]:o.g>=top?uOc[1]:uOc[2]; float l=dot(c,vec3(.3,.59,.11)); oc=mix(oc,vec3(.8),road*.45+inside(D.g)*(1.-road)*.22); oc=mix(vec3(dot(oc,vec3(.3,.59,.11))),oc,.72); c=mix(oc*(.4+l*1.2),vec3(.02),(1.-smoothstep(.52,.62,top))*.55*mid); }
+if(uOwn>1.5){ float l=dot(c,vec3(.3,.59,.11)); vec3 pale=vec3(.36,.35,.32)*(.5+l*1.5); float k=rf.b*1.3; vec3 heat=mix(mix(vec3(.06,.33,.16),vec3(.78,.46,.05),smoothstep(.3,.75,k)),vec3(.6,.04,.03),smoothstep(.75,1.1,k)); c=mix(pale,mix(vec3(.5,.5,.47),heat,smoothstep(.03,.22,rf.a)),road); }
+else if(uOwn>.5){ vec3 o=texture2D(tO,q).rgb; float top=max(o.r,max(o.g,o.b)); vec3 oc=o.r>=top?uOc[0]:o.g>=top?uOc[1]:uOc[2]; float l=dot(c,vec3(.3,.59,.11)); oc=mix(oc,vec3(.8),road*.45+inside(D.g)*(1.-road)*.22); oc=mix(vec3(dot(oc,vec3(.3,.59,.11))),oc,.72); c=mix(oc*(.4+l*1.2),vec3(.02),(1.-smoothstep(.52,.62,top))*.55*mid); }
 // beyond the district the city becomes a pale paper model
 float o=smoothstep(-2.,3.,out1); vec3 paper=vec3(.55,.535,.49)*(.98+.04*n1); c=mix(c,paper,o); c=mix(c,vec3(.055,.17,.12),1.-smoothstep(.35,.35+max(fwidth(out1),.05),abs(out1)));
 vec3 lamp=texture2D(uLamps,q).rgb*in1; totalEmissiveRadiance+=c*lamp*vec3(1.,.66,.32)*uNight*3.4;
@@ -144,13 +146,14 @@ diffuseColor.rgb=c;`);
   };
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2)); mesh.visible = false;
 
-  const zebras: Zebra[] = [], areas = A.getImageData(0, 0, 2048, 2048).data;
+  const { root: marks, paint } = makeMarks(map, sf, tSt), areas = A.getImageData(0, 0, 2048, 2048).data;
   return {
-    mesh, root: terrain(map, sf, mat), zebras, marks: makeMarks(map, sf, tSt, zebras), y: (x, z) => sf.y(x, z),
+    mesh, root: terrain(map, sf, mat), marks, paint, road: (x, z) => { const a = sf.streetAt(x, z); return a?.[1] ? a[0] : -1; }, y: (x, z) => sf.y(x, z),
     update(sim) {
       const { litter, green, streets } = sim.s;
       for (let i = 0; i < G * G; i++) { cell[i * 4] = litter[i] * 255; cell[i * 4 + 1] = green[i] * 255; cell[i * 4 + 3] = 255; } tCell.needsUpdate = true;
       const put = (id: number, c: number, w: number, m: number, f: number) => { st[id * 4] = c * 255; st[id * 4 + 1] = w * 255; st[id * 4 + 2] = m * 32; st[id * 4 + 3] = f; };
+      const net = sim.net; for (let i = 0; i < map.roads.length; i++) { const q = (i + 1 + 2048) * 4; st[q + 2] = Math.min(1, net.roadLoad[i] / 1.3) * 255; st[q + 3] = Math.min(1, net.roadQ[i] / 700) * 255; }
       streets.forEach((s, i) => put(i + 1, s.c, s.w, s.m, ROADMAT[map.roads[i]?.s ?? 'asphalt'] + (s.t > 0 ? 8 : 0) + (map.roads[i]?.depot ? 16 : 0)));
       for (let k = 0; k < 400; k++) { const id = sf.aprons + 1 + k, b = sim.s.b[k]; if (b && id < 2048) put(id, 0, b.works === 'done' ? 0.95 : b.cond * 0.8 + 0.1, [0, 4, 2, 0, 1][Math.floor(h(k, 92) * 5)], 0); }
       for (let k = 0; k < 72; k++) put(sf.aprons + 401 + k, 0, 0.35 + (Math.floor(k / 8) % 3) * 0.2, [3, 4, 0][Math.floor(k / 24)], 0);
@@ -166,8 +169,8 @@ function exactShadows(s: { vertexShader: string; fragmentShader: string }) {
   s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(/directionalLightShadow\.shadowBias/g, '0.'));
 }
 /** Painted lines and rails. Each strip keeps at least a pixel of width and fades instead, so nothing flickers from afar. */
-function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture, out: Zebra[]): THREE.Mesh {
-  const pos: number[] = [], off: number[] = [], col: number[] = [], inf: number[] = [], idx: number[] = [];
+function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): { root: THREE.Group; paint: (s: Strip[]) => void } {
+  let pos: number[] = [], off: number[] = [], col: number[] = [], inf: number[] = [], idx: number[] = [];
   const strip = (x0: number, z0: number, x1: number, z1: number, w: number, y: number, rail: number, id: number) => {
     if (Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > HALF) return;
     const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = (-(z1 - z0) / l) * w / 2, nz = ((x1 - x0) / l) * w / 2, b = pos.length / 3;
@@ -191,16 +194,9 @@ function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture, out: Zebra[]):
       }
     }
   });
-  const zebras: P[] = [];
-  for (const [x, z] of map.crossings) {
-    let best: { tx: number; tz: number; w: number; x: number; z: number; id: number } | null = null, bd = 4;
-    map.roads.forEach((r, ri) => { if (r.c < 2) return; for (let i = 0; i + 1 < r.p.length; i++) { const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1], dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l / l)), d = Math.hypot(ax + dx * u - x, az + dz * u - z); if (d < bd) { bd = d; best = { tx: dx / l, tz: dz / l, w: r.w, x: ax + dx * u, z: az + dz * u, id: ri + 1 }; } } });
-    const b = best as { tx: number; tz: number; w: number; x: number; z: number; id: number } | null; if (!b || zebras.some((q) => Math.hypot(q[0] - b.x, q[1] - b.z) < 3)) continue; zebras.push([b.x, b.z]); out.push(b);
-    for (let o = -b.w / 2 + 0.45; o < b.w / 2 - 0.2; o += 1) { const cx = b.x - b.tz * o, cz = b.z + b.tx * o; strip(cx - b.tx * 1.6, cz - b.tz * 1.6, cx + b.tx * 1.6, cz + b.tz * 1.6, 0.5, 0.014, 0, b.id); }
-  }
   for (const b of sf.bays) for (const s of [-1.25, 1.25]) strip(b.x - b.tz * s - b.tx * 2.4, b.z + b.tx * s - b.tz * 2.4, b.x - b.tz * s + b.tx * 2.4, b.z + b.tx * s + b.tz * 2.4, 0.1, 0.012, 0, 0);
   for (const [set, g] of [[map.tram, 1.01], [map.rail, 1.435]] as const) for (const t of set) for (let i = 0; i + 1 < t.p.length; i++) { const [ax, az] = t.p[i], [bx, bz] = t.p[i + 1], l = Math.hypot(bx - ax, bz - az) || 1, nx = (-(bz - az) / l) * g / 2, nz = ((bx - ax) / l) * g / 2; for (const s of [1, -1]) strip(ax + nx * s, az + nz * s, bx + nx * s, bz + nz * s, 0.075, 0.025, 1, 0); }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 2)); g.setAttribute('aRail', new THREE.Float32BufferAttribute(col, 1)); g.setAttribute('aInf', new THREE.Float32BufferAttribute(inf, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx);
+  const cut = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 2)); g.setAttribute('aRail', new THREE.Float32BufferAttribute(col, 1)); g.setAttribute('aInf', new THREE.Float32BufferAttribute(inf, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx); pos = []; off = []; col = []; inf = []; idx = []; return g; };
   const m = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
   m.onBeforeCompile = (s) => {
     exactShadows(s); Object.assign(s.uniforms, U, { tS: { value: tSt }, uPx: PX });
@@ -212,7 +208,8 @@ vec4 k=texelFetch(tS,ivec2(int(mod(aInf.x,64.)),int(floor(aInf.x/64.))),0); vK=a
       .replace('#include <color_fragment>', `if(vWk>.5)discard; float wear=mix(smoothstep(vK*1.25+.12,vK*1.25-.12,vn(vP*5.)*.6+vn(vP*17.)*.4),1.,vRail); vec3 c=mix(vec3(.62,.61,.57)*(.6+.4*vK),vec3(.42,.41,.4),vRail);
 diffuseColor=vec4(c,vA*wear*mix(.92,1.,vRail)); totalEmissiveRadiance+=c*texture2D(uLamps,vP/1024.+.5).rgb*vec3(1.,.66,.32)*uNight*2.6;`);
   };
-  const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; mesh.renderOrder = 1; return mesh;
+  const root = new THREE.Group(), add = () => { const q = new THREE.Mesh(cut(), m); q.receiveShadow = true; q.renderOrder = 1; q.frustumCulled = false; root.add(q); return q; }; add(); const live = add();
+  return { root, paint: (s) => { for (const [x0, z0, x1, z1, w, id] of s) strip(x0, z0, x1, z1, w, 0.014, 0, id); live.geometry.dispose(); live.geometry = cut(); } };
 }
 /** World size of one pixel at one metre distance; set by the camera. */
 export const PX = { value: 0.001 };
