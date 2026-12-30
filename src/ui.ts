@@ -5,10 +5,10 @@ import { CONSENT_NEEDED, condWord, COST, dateOf, WALKS, type Note, type Policy, 
 
 export type Layer = 'none' | 'owners' | 'taxes';
 export type Pick = { land: [number, number] } | { b: number } | { bin: number } | { street: number } | null;
-export interface Hooks { speed(n: number): void; hour(h: number | null): void; walk(): void; go(n: Note): void; reset(): void; close(): void; changed(): void; show(key: keyof Policy): void; layer(l: Layer): void }
+export interface Hooks { speed(n: number): void; hour(h: number | null): void; walk(): void; go(n: Note): void; reset(): void; close(): void; changed(): void; show(key: keyof Policy): void; layer(l: Layer): void; skip(days: number): void; dev(on: boolean): void }
 const el = <K extends keyof HTMLElementTagNameMap>(t: K, cls = '', text = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(t); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const eur = (n: number) => (n < 0 ? '−' : '') + '€' + Math.abs(Math.round(n / 1000)).toLocaleString('en') + 'k';
-const TABS = ['Budget', 'Services', 'Projects', 'Rules'] as const;
+const TABS = ['Budget', 'Services', 'Projects', 'Rules', 'Dev'] as const, DEV = 4;
 const TAX: Record<TaxGroup, string> = { old: 'Homes in old blocks', new: 'Homes in new blocks', houses: 'Private houses', shops: 'Shops and services', industry: 'Workshops and garages', vacant: 'Vacancy tax' };
 /** Colours of the tax map, by yearly tax of a building. */
 export const TAX_STEPS: [number, string, string][] = [[100, '#b9b4a6', 'nothing'], [1500, '#f0dfa0', 'under €1.5k'], [5000, '#b9cf7c', '€1.5k–5k'], [15000, '#5fa86a', '€5k–15k'], [Infinity, '#14614f', 'over €15k']];
@@ -16,9 +16,9 @@ const KIND: Record<string, string> = { panel: 'Panel block', brick: 'Older brick
 
 export class UI {
   private hooks: Hooks; private sim: Sim; private top: Record<string, HTMLElement> = {}; private pol: { d: PolicyDef; seg: HTMLButtonElement[]; cost: HTMLElement; text: HTMLElement; label: HTMLElement; bar: HTMLElement; from: HTMLElement; pace: HTMLElement; peek: number | null }[] = []; private speed = 2; private info: HTMLElement; private notes: HTMLElement; private hint: HTMLElement; private slider: HTMLInputElement; private speeds: HTMLButtonElement[] = [];
-  private pages: HTMLElement[] = []; private tabs: HTMLButtonElement[] = []; private tab = 0; private money!: HTMLElement; private moneyKey = ''; private layer: Layer = 'none'; private layers: HTMLButtonElement[] = []; private key!: HTMLElement; private owners: Owners; private proj: { label: HTMLElement; bar: HTMLElement; acts: HTMLButtonElement[]; show: HTMLButtonElement }[] = []; private msg!: HTMLElement;
+  private pages: HTMLElement[] = []; private tabs: HTMLButtonElement[] = []; private tab = 0; private money!: HTMLElement; private moneyKey = ''; private dev = false; private devBox!: HTMLInputElement; private layer: Layer = 'none'; private layers: HTMLButtonElement[] = []; private key!: HTMLElement; private owners: Owners; private proj: { label: HTMLElement; bar: HTMLElement; acts: HTMLButtonElement[]; show: HTMLButtonElement }[] = []; private msg!: HTMLElement;
   private noteKey = ''; private infoKey = ''; pick: Pick = null; private err = '';
-  constructor(root: HTMLElement, sim: Sim, owners: Owners, hooks: Hooks) {
+  constructor(root: HTMLElement, sim: Sim, owners: Owners, hooks: Hooks, dev = false) {
     this.sim = sim; this.owners = owners; this.hooks = hooks;
     const t = el('div', 'card top'); t.append(el('span', 'name', 'Banishora'));
     for (const [k, label] of [['date', ''], ['money', 'Free to spend'], ['mood', 'Approval']]) { const s = el('span', 'stat num'); if (label) s.append(el('span', '', label)); s.append((this.top[k] = el('b'))); t.append(s); }
@@ -43,10 +43,15 @@ export class UI {
       const s = el('section'), acts = el('div', 'pair'), { st, label, bar, show } = status(), btn = d.sizes.map((n) => { const b = el('button', 'primary num'); b.onclick = () => { this.say(sim.launch(d.id, n)); hooks.changed(); }; acts.append(b); return b; });
       show.textContent = 'Show the worst'; show.onclick = () => { const i = d.targets(sim, 1)[0]; if (i !== undefined) hooks.go({ ...d.at(i) } as Note); }; s.append(el('h3', '', d.title), this.chip(d.on), el('p', '', d.text), st, acts); this.pages[2].append(s); this.proj.push({ label, bar, acts: btn, show });
     }
-    const r = el('button', 'reset', 'Start over'); r.onclick = () => { if (confirm('Start over? Your current district will be lost.')) hooks.reset(); }; p.append(r); this.open(0);
+    const r = el('button', 'reset', 'Start over'); r.onclick = () => { if (confirm('Start over? Your current district will be lost.')) hooks.reset(); }; const foot = el('div', 'foot'), sw = el('label', 'switch', 'Dev mode'); this.devBox = el('input'); this.devBox.type = 'checkbox'; this.devBox.setAttribute('role', 'switch'); this.devBox.onchange = () => { this.setDev(this.devBox.checked); hooks.dev(this.dev); if (this.dev) this.open(DEV); this.refresh(); }; sw.prepend(this.devBox); foot.append(r, sw); p.append(foot); this.open(0);
+    const tool = (title: string, text: string, ...bs: [string, () => void][]) => { const s = el('section'), acts = el('div', 'pair'); for (const [t, f] of bs) { const b = el('button', 'primary', t); b.onclick = () => { f(); hooks.changed(); }; acts.append(b); } s.append(el('h3', '', title), el('p', '', text), acts); this.pages[DEV].append(s); };
+    this.pages[DEV].append(el('p', 'lead', 'For testing. Click a block, house, street or container site to skip its current stage from its card.'));
+    tool('Skip time', 'Every day in between is played out, so things decay, taxes change and approvals run as usual.', ['1 month', () => hooks.skip(30)], ['To 1 January', () => hooks.skip(sim.daysLeft() + 1)]);
+    tool('Works', 'Finishes all streets, container sites, renovations and buildings already under way.', ['Finish all works', () => { const n = sim.finishWorks(); hooks.skip(0); this.say(n ? null : 'Nothing is under way.'); }]);
+    tool('Money', 'Added to this year as funding.', ['Add €1,000k', () => sim.testMoney(1e6)]);
     this.info = el('div', 'card info'); this.info.hidden = true; this.notes = el('div', 'notes'); this.hint = el('div', 'hint');
     const o = el('div', 'osm'); o.innerHTML = 'Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>';
-    root.append(t, p, this.info, this.notes, this.hint, el('div', 'cross'), o, this.key); this.setLayer('none');
+    root.append(t, p, this.info, this.notes, this.hint, el('div', 'cross'), o, this.key); this.setLayer('none'); this.setDev(dev);
   }
   private chip(who: Who | 'any', text = '') { const c = el('span', 'own ' + who, text || { city: 'City property', private: 'Private property', state: 'State property', any: 'City and private property' }[who]); return c; }
   private setLayer(l: Layer) {
@@ -54,6 +59,7 @@ export class UI {
     const item = (c: string, t: string) => { const q = el('span', '', t), i = el('i'); i.style.background = c; q.prepend(i); return q; };
     this.key.replaceChildren(...(l === 'owners' ? WHO.map((w) => item(OWN[w].color, `${OWN[w].name}, ${Math.round(this.owners.share[w] * 100)}% of land`)) : TAX_STEPS.map(([, c, t]) => item(c, t)))); if (l === 'taxes') this.key.prepend(el('b', '', 'Tax a year'));
   }
+  private setDev(on: boolean) { this.dev = this.devBox.checked = on; this.tabs[DEV].hidden = !on; if (!on && this.tab === DEV) this.open(0); }
   private open(i: number) { this.tab = i; this.say(null); this.pages.forEach((p, k) => (p.hidden = k !== i)); this.tabs.forEach((b, k) => { b.classList.toggle('on', k === i); b.setAttribute('aria-selected', String(k === i)); }); this.moneyKey = ''; }
   private say(e: string | null) { this.msg.textContent = e ?? ''; this.msg.hidden = !e; }
   /** The whole year on one page: what came in, what is promised, what is left, and what next year looks like. */
@@ -134,8 +140,8 @@ export class UI {
       if (b.works > 0) say = `${b.next === 'underground' ? 'The pavement is dug up' : 'A crew is building the screen'}, ${b.works} days left.`;
       else { if (b.mode === 'street') acts.push([`Hide behind a screen, ${eur(COST.screened)}`, () => s.upgradeBin(p.bin, 'screened'), s.can(COST.screened)]); if (b.mode !== 'underground') acts.push([`Move underground, ${eur(COST.underground)}`, () => s.upgradeBin(p.bin, 'underground'), s.can(COST.underground)]); }
     }
-    const key = JSON.stringify([p, title, kind, owner, say, this.err, acts.map((a) => [a[0], a[2]]), why.map((w) => w.text + Math.round(w.v * 100)), body.map((b) => b.textContent)]); if (key === this.infoKey) return; this.infoKey = key;
+    const skips = this.dev ? s.skips(p) : [], key = JSON.stringify([skips.map((q) => q[0]), p, title, kind, owner, say, this.err, acts.map((a) => [a[0], a[2]]), why.map((w) => w.text + Math.round(w.v * 100)), body.map((b) => b.textContent)]); if (key === this.infoKey) return; this.infoKey = key;
     const h = el('h3', '', title), x = el('button', 'close', '×'); x.setAttribute('aria-label', 'Close'); x.onclick = () => this.hooks.close(); h.append(x); this.info.replaceChildren(h, el('div', 'kind', kind), this.ownerBox(who, owner), ...body); if (why.length) { const t = el('div', 'why'); t.append(el('h4', '', 'What residents say')); for (const w of why) { const v = Math.round(w.v * 100); if (!v) continue; const d = el('div', v > 0 ? 'pro' : 'con'); d.append(el('span', '', w.text), el('b', 'num', (v > 0 ? '+' : '−') + Math.abs(v))); t.append(d); } this.info.append(t); } if (say) this.info.append(el('p', 'say', say));
-    if (acts.length) { const a = el('div', 'acts'); acts.forEach(([t, fn, ok]) => { const b = el('button', 'primary', t); b.disabled = !ok; b.onclick = () => { this.err = fn() ?? ''; this.hooks.changed(); }; a.append(b); }); this.info.append(a); } if (this.err) this.info.append(el('p', 'err', this.err));
+    if (acts.length) { const a = el('div', 'acts'); acts.forEach(([t, fn, ok]) => { const b = el('button', 'primary', t); b.disabled = !ok; b.onclick = () => { this.err = fn() ?? ''; this.hooks.changed(); }; a.append(b); }); this.info.append(a); } if (skips.length) { const a = el('div', 'dev'); a.append(el('b', '', 'Dev mode')); for (const [t, f] of skips) { const b = el('button', '', t); b.onclick = () => { this.err = f() ?? ''; this.hooks.changed(); }; a.append(b); } this.info.append(a); } if (this.err) this.info.append(el('p', 'err', this.err));
   }
 }

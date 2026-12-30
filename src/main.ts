@@ -17,7 +17,7 @@ import { Controls } from './controls.ts';
 import { TAX_STEPS, UI, type Layer, type Pick } from './ui.ts';
 
 const KEY = 'panelka-save-2', SPEED = [0, 0, 0.1, 0.4, 1.5]; // days per second: at 1x a year takes an hour
-const DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
+const DEV_KEY = 'panelka-dev', DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
 
 const $ = (id: string) => document.getElementById(id)!;
 const progress = async (f: number, msg?: string) => { $('loadbar').style.width = f * 100 + '%'; if (msg) $('loadmsg').textContent = msg; await new Promise((r) => setTimeout(r)); };
@@ -80,11 +80,14 @@ async function main() {
     if (n.b !== undefined) { ctl.flyTo(...sim.pos[n.b]); select({ b: n.b }); } else if (n.bin !== undefined) { ctl.flyTo(map.bins[n.bin].x, map.bins[n.bin].z, 45); select({ bin: n.bin }); }
     else if (n.street !== undefined) { const p = (map.roads[n.street] ?? map.foot[n.street - map.roads.length]).p, q = p[Math.floor(p.length / 2)], o = p[Math.floor(p.length / 2) - 1] ?? q; ctl.flyTo((q[0] + o[0]) / 2, (q[1] + o[1]) / 2, 55); select({ street: n.street }); }
   };
+  /** Plays out days at once and brings the whole city up to date. */
+  const skip = (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); };
   const ui: UI = new UI($('ui'), sim, owners, {
     speed: setSpeed, hour: (h) => { hold = h !== null; if (h !== null) hour = h % 24; }, walk: () => (ctl.walking ? ctl.leave() : ctl.enter()), close: () => select(null), changed: () => ui.update(speed, hour, ctl.walking),
     layer: (l) => { layer = l; drawLayer(); }, go, show: (k) => go(sim.example(k)),
     reset: () => { wiped = true; localStorage.removeItem(KEY); location.reload(); },
-  });
+    skip, dev: (on) => { try { localStorage.setItem(DEV_KEY, on ? '1' : ''); } catch { /* not remembered, still works */ } },
+  }, (() => { try { return !!localStorage.getItem(DEV_KEY); } catch { return false; } })());
   let wiped = false; const store = () => { if (!wiped) try { localStorage.setItem(KEY, JSON.stringify(sim.s)); } catch { /* storage full or blocked: keep playing */ } };
   addEventListener('pagehide', store); setInterval(store, 15000);
   ctl.onMode = () => { document.body.classList.toggle('walking', ctl.walking); (cables.material as THREE.LineBasicMaterial).opacity = ctl.walking ? 0.75 : 0.3; }; ctl.onMode();
@@ -149,6 +152,6 @@ async function main() {
   renderer.setAnimationLoop((t) => { clock.update(t); const dt = clock.getDelta(); pace(dt); step(Math.min(0.05, dt)); });
 
   // Handy from the browser console, and used by the screenshot tool.
-  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, owners, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip: (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); } } });
+  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, owners, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip }  });
 }
 main().catch((e) => { console.error(e); $('loadmsg').textContent = 'Could not start: ' + (e instanceof Error ? e.message : e); });

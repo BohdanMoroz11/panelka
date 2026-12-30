@@ -17,6 +17,7 @@ npm run dev
 
 Open http://localhost:5173. Drag to move, right-drag to turn, scroll to zoom, click anything to inspect it.
 **Tab** drops you onto the street (WASD, Shift to run, F to act on what you clicked). Space pauses. 1 is "Just live": people, traffic and daylight carry on while the calendar, and with it every building and street, stands still. 2 to 4 run the calendar.
+**Dev mode**, a switch at the bottom of the left panel, lets you skip approvals, works and time, and add money, for testing.
 The pale model city beyond the green line is outside your district.
 
 ## What is real and what is made up

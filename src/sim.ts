@@ -265,6 +265,30 @@ export class Sim {
     return null;
   }
 
+  // ---- dev mode: jump over waiting. Each skip runs the same code that would have ended the stage. ----
+  /** What can be skipped at one place right now. */
+  skips(p: { b: number } | { street: number } | { bin: number } | { land: unknown }): [string, () => string | null][] {
+    if ('street' in p) return this.s.streets[p.street].t > 0 ? [['Finish the resurfacing', () => { this.openStreet(p.street); return null; }]] : [];
+    if ('bin' in p) return this.s.bins[p.bin].works > 0 ? [['Finish the works', () => { this.openSite(p.bin); return null; }]] : [];
+    if (!('b' in p)) return []; const i = p.b, b = this.s.b[i], day = () => { this.buildingDay(b, i); return null; };
+    if (b.build < 0) return [['Skip demolition, start building', () => { b.build = -1e-6; return day(); }]];
+    if (b.build < 1) return [['Finish construction', () => { b.build = 1 - 1e-6; return day(); }]];
+    if (b.kind === 'house') return [['Sell to a developer', () => { this.sell(i, h(this.defs[i].id, this.s.day)); return null; }], ...(b.derelict ? [['Heirs agree and restore it', () => { this.restore(i); return null; }] as [string, () => string | null]] : [])];
+    const agree = () => { b.consent = Math.max(b.consent, 0.8); return day(); };
+    if (b.works === 'none' && (b.kind === 'panel' || b.kind === 'brick')) return [['Skip approval, residents sign now', () => this.offerRenovation(i) ?? agree()]];
+    if (b.works === 'consent') return [['Skip approval, residents sign now', agree]];
+    if (b.works === 'tender') return [['Skip the tender, start the works', () => { if (!this.can(this.renoCost(i))) return BROKE; b.t = 45; return day(); }]];
+    if (b.works === 'works') return [['Finish the renovation', () => { b.t = this.worksDays(i); return day(); }]];
+    return [];
+  }
+  /** Finishes everything already being built or repaired. Approvals and tenders are left alone. */
+  finishWorks() {
+    let n = 0; const go = (p: Parameters<Sim['skips']>[0]) => { for (const [, f] of this.skips(p)) { f(); n++; } };
+    this.s.streets.forEach((q, i) => { if (q.t > 0) go({ street: i }); }); this.s.bins.forEach((q, i) => { if (q.works > 0) go({ bin: i }); });
+    this.s.b.forEach((b, i) => { if (b.build < 0) go({ b: i }); if (b.build < 1 || b.works === 'works') go({ b: i }); }); return n;
+  }
+  testMoney(n: number) { this.s.budget.grants += n; this.note(`Dev mode: €${Math.round(n / 1000).toLocaleString('en')}k added.`); }
+
   tickDay() {
     const s = this.s, day = ++s.day, p = s.policy;
     if (this.date.getUTCFullYear() !== s.budget.year) this.newYear();
@@ -296,10 +320,11 @@ export class Sim {
     if (crew) s.b.map((b, i): [number, number] => [b.tags + b.buff * (crew > 3 ? 0.5 : 0), i]).filter(([v]) => v > 0.12).sort((a, b) => b[0] - a[0]).slice(0, crew).forEach(([, i]) => { const b = s.b[i]; b.buff = crew > 3 ? 0 : Math.min(1, Math.max(b.buff, b.tags)); b.tags = 0; });
   }
 
+  private openStreet(i: number) { const q = this.s.streets[i]; q.t = 0; q.c = 1; q.w = 1; if (q.m === 3 || q.m === 4) q.m = h(i, this.s.day) < 0.6 ? 0 : 1; }
   private streetsDay() {
     const s = this.s, p = s.policy.roads, n = this.map.roads.length, open: number[] = [];
     s.streets.forEach((q, i) => {
-      if (q.t > 0) { if (--q.t === 0) { q.c = 1; q.w = 1; if (q.m === 3 || q.m === 4) q.m = h(i, s.day) < 0.6 ? 0 : 1; if (this.map.roads[i]?.name) open.push(i); } return; }
+      if (q.t > 0) { if (--q.t === 0) { this.openStreet(i); if (this.map.roads[i]?.name) open.push(i); } return; }
       const wear = (this.map.roads[i]?.c ?? 1) * 0.00006 + 0.00008;
       q.c = Math.max(0, q.c - wear); q.w = Math.max(0, q.w - wear * 0.7);
       if (p > 0 && i < n) { const to = p === 1 ? 0.3 : 0.52; if (q.c < to) q.c += 0.0011 * p; if (q.w < to - 0.05) q.w += 0.0008 * p; } // patching crews keep the worst passable
@@ -307,17 +332,17 @@ export class Sim {
     const names = [...new Set(open.map((i) => this.streetName(i)))]; if (names.length) this.note(names.length < 3 ? `${names.join(' and ')}: new surface is open.` : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more: new surfaces are open.`, { street: open[0], good: true });
   }
 
+  private openSite(i: number) {
+    const b = this.s.bins[i]; b.works = 0; b.mode = b.next ?? b.mode; b.next = null; b.fill = 0;
+    this.note(`${b.mode === 'underground' ? 'Underground containers' : 'Container screen'} finished${this.binDefs[i].street ? ' on ' + this.binDefs[i].street : ''}.`, { bin: i, good: true });
+  }
   private wasteDay() {
     const s = this.s;
     for (const b of s.bins) {
       const cap = b.n * 45 * (b.mode === 'underground' ? 2 : 1);
       b.fill = Math.min(2.5, b.fill + (Math.max(30, b.load) / cap) * 0.3);
       b.served = Math.max(0, b.served - 1);
-      if (b.works > 0 && --b.works === 0 && b.next) {
-        b.mode = b.next; b.next = null; b.fill = 0;
-        const i = s.bins.indexOf(b);
-        this.note(`${b.mode === 'underground' ? 'Underground containers' : 'Container screen'} finished${this.binDefs[i].street ? ' on ' + this.binDefs[i].street : ''}.`, { bin: i, good: true });
-      }
+      if (b.works > 0 && --b.works === 0 && b.next) this.openSite(s.bins.indexOf(b));
     }
     this.collected = s.bins.map((_, i) => i).sort((a, b) => s.bins[b].fill - s.bins[a].fill).slice(0, this.sitesPerDay()).filter((i) => s.bins[i].fill > 0.35);
     for (const i of this.collected) { s.bins[i].fill = 0; s.bins[i].served = 2; }
@@ -392,12 +417,13 @@ export class Sim {
         if (p.vacant === 2 && !this.notice('vacant') && !b.clean && r > 0.88) b.clean = true;
         const nice = 1 - s.litter[cell];
         const move = [0.003, 0.02, 0.028][this.notice('vacant') ? 0 : p.vacant] * (0.5 + nice);
-        if (r < move * 0.5) { b.derelict = false; b.clean = false; b.cond = 0.95; this.note(`${this.name(i)}: the heirs finally agreed and restored the house.`, { b: i, good: true }); }
+        if (r < move * 0.5) this.restore(i);
         else if (r < move) this.sell(i, h(this.defs[i].id, m, 22));
       } else if (b.cond < 0.2 && r < 0.002) b.derelict = true;
     });
   }
 
+  private restore(i: number) { const b = this.s.b[i]; b.derelict = false; b.clean = false; b.cond = 0.95; this.note(`${this.name(i)}: the heirs finally agreed and restored the house.`, { b: i, good: true }); }
   private sell(i: number, r: number) {
     const b = this.s.b[i];
     this.s.bins[this.siteOf[i]].load -= this.homes[i]; this.homes[i] = 0;

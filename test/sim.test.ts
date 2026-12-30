@@ -119,3 +119,11 @@ test('every place has an owner, and only private owners pay property tax', () =>
   map.buildings.forEach((b, i) => { const [x, z] = s.pos[i]; if (b.k === 'house' && Math.max(Math.abs(x), Math.abs(z)) < 500) assert.equal(o.at(x, z)!.who, 'private', 'a house stands on its own land'); if (s.who(i) !== 'private') { assert.equal(s.taxOf(i).homes + s.taxOf(i).other, 0); assert.ok(!s.homes[i], 'homes are private'); } });
   const r = map.roads.find((q) => q.c === 4 && Math.max(...q.p[1].map(Math.abs)) < 400)!; assert.equal(o.at(...r.p[1])!.who, 'city'); assert.equal(o.at(600, 0), null);
 });
+
+test('dev mode skips end each stage the way waiting does', () => {
+  const s = run(0), step = (p: Parameters<Sim['skips']>[0], n = 0) => { const q = s.skips(p)[n]; assert.ok(q, 'something to skip'); return q[1](); }, i = s.s.b.findIndex((b) => b.kind === 'panel' && b.works === 'none'), b = s.s.b[i];
+  step({ b: i }); assert.equal(b.works, 'tender'); const poor = s.s.budget.tax; s.s.budget.tax = 0; assert.ok(step({ b: i }), 'works still need money'); assert.equal(b.works, 'tender'); s.s.budget.tax = poor; const f = s.free(), c = s.renoCost(i); assert.equal(step({ b: i }), null); assert.equal(b.works, 'works'); assert.ok(Math.abs(f - c - s.free()) < 1); step({ b: i }); assert.equal(b.works, 'done'); assert.equal(b.cond, 1); assert.equal(s.skips({ b: i }).length, 0);
+  const j = s.s.b.findIndex((q) => q.derelict), site = s.s.b[j]; step({ b: j }); assert.equal(site.build, -1); step({ b: j }); assert.equal(site.build, 0.01); step({ b: j }); assert.ok(site.build === 1 && site.kind === 'newb' && s.homes[j] > 0);
+  const k = s.s.b.findIndex((q) => q.derelict); step({ b: k }, 1); assert.ok(!s.s.b[k].derelict);
+  s.testMoney(3e6); s.launch('streets', 5); s.launch('bins', 2); assert.ok(s.finishWorks() >= 7); assert.ok(s.s.streets.every((q) => q.t === 0) && s.s.bins.every((q) => q.works === 0) && s.s.b.every((q) => q.build === 1)); assert.equal(s.s.bins.filter((q) => q.mode === 'underground').length >= 2, true); assert.equal(s.s.day, 0);
+});
