@@ -1,6 +1,6 @@
 // The ground: one plane, with every surface drawn from the street it belongs to and the state that street is in.
 import * as THREE from 'three';
-import { HALF, type CityMap, type P } from './map.ts';
+import { area, HALF, type CityMap, type P } from './map.ts';
 import { NOISE, U } from './material.ts';
 import { G, type Sim } from './sim.ts';
 import { SN, type Surface } from './surface.ts';
@@ -14,6 +14,14 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = [
   const layer = (size: number) => { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.scale(size / (HALF * 2), size / (HALF * 2)); g.translate(HALF, HALF); return g; };
   const A = layer(2048), fill = (p: P[], c: string) => { A.fillStyle = c; A.beginPath(); p.forEach(([x, z], i) => (i ? A.lineTo(x, z) : A.moveTo(x, z))); A.closePath(); A.fill(); };
   for (const k of ['concrete', 'grass', 'play'] as const) for (const a of map.areas) if (a.a === k) fill(a.p, { concrete: '#f00', grass: '#0f0', play: '#00f' }[k]);
+  // Industrial land is only paved where it is used: around the halls, along its lanes and inside the lots. The rest went back to weeds.
+  for (const a of map.areas) if (a.a === 'concrete' && Math.abs(area(a.p)) > 2000) {
+    A.save(); A.beginPath(); a.p.forEach(([x, z], i) => (i ? A.lineTo(x, z) : A.moveTo(x, z))); A.closePath(); A.clip(); A.fillStyle = '#300'; A.fill(); A.lineJoin = 'round'; A.strokeStyle = A.fillStyle = '#f00';
+    for (const b of map.buildings) if (b.k !== 'house') { A.lineWidth = b.k === 'industrial' ? 15 : 7; A.beginPath(); b.p.forEach(([x, z], i) => (i ? A.lineTo(x, z) : A.moveTo(x, z))); A.closePath(); A.stroke(); }
+    for (const f of map.fences) fill(f.p, '#f00'); // fenced depots are really paved
+    A.restore();
+  }
+  for (const l of map.lots) { const c = Math.cos(l.a), s = Math.sin(l.a), P = (u: number, v: number): P => [l.x + c * u + s * v, l.z + s * u - c * v]; fill([P(-l.w / 2, -l.d / 2), P(l.w / 2, -l.d / 2), P(l.w / 2, l.d / 2), P(-l.w / 2, l.d / 2)], h(Math.round(l.x), Math.round(l.z), 6) < 0.6 ? '#f00' : '#500'); }
   const canvasTex = (g: CanvasRenderingContext2D) => { const t = new THREE.CanvasTexture(g.canvas); t.flipY = false; t.anisotropy = 4; t.colorSpace = THREE.NoColorSpace; return t; };
   const L = layer(1024); L.globalCompositeOperation = 'lighter';
   for (const [x, z] of lamps) { const g = L.createRadialGradient(x, z, 0.5, x, z, 13); g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(0.35, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)'); L.fillStyle = g; L.fillRect(x - 13, z - 13, 26, 26); }
@@ -27,14 +35,14 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = [
   const st = new Uint8Array(64 * 64 * 4), tSt = data(st, 64, 64, false);
   sf.angle.forEach((a, i) => { const q = (i + 1 + 2048) * 4; let t = a % Math.PI; if (t < 0) t += Math.PI; st[q] = (t / Math.PI) * 255; st[q + 1] = h(i, 91) * 255; });
   const cell = new Uint8Array(G * G * 4), tCell = data(cell, G, G, false); tCell.magFilter = tCell.minFilter = THREE.LinearFilter;
-  const uni = { tA: { value: canvasTex(A) }, tD: { value: data(sdf, SN, SN, true) }, tI: { value: data(ids, SN, SN, false) }, tS: { value: tSt }, tC: { value: tCell } };
+  const uni = { tA: { value: canvasTex(A) }, tD: { value: data(sdf, SN, SN, true) }, tI: { value: data(ids, SN, SN, false) }, tS: { value: tSt }, tC: { value: tCell }, uSel: SEL.id, uSelT: SEL.t };
 
   const mat = new THREE.MeshLambertMaterial();
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U, uni);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=(modelMatrix*vec4(position,1.)).xz;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vP; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight;
+varying vec2 vP; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight,uSel,uSelT;
 ${NOISE}
 vec4 row(float id,float r){return texelFetch(tS,ivec2(int(mod(id,64.)),int(floor(id/64.))+int(r)),0);}
 vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c+p.y*s,-p.x*s+p.y*c);}
@@ -54,7 +62,7 @@ float cracks(vec2 p,float k,float far){ float r=0.; vec2 wob=vec2(vn(p*.9)*.7+vn
   float net=smoothstep(.86-k*.34,.9-k*.34,vn(p*.33+50.)); float px=max(fwidth(p.x),fwidth(p.y)), nf=1.-smoothstep(.02,.09,px); if(net>0.&&nf>0.){ vec2 g=p/.34,ip=floor(g),fp=fract(g); float d1=9.,d2=9.; for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(float(x),float(y));float d=length(o+vec2(h21(ip+o),h21(ip+o+37.))-fp);if(d<d1){d2=d1;d1=d;}else if(d<d2)d2=d;} r=max(r,(1.-smoothstep(.03,.09,d2-d1))*net*.85*nf); r=max(r,net*.16*(1.-nf)); }
   return r*far; }`)
       .replace('#include <color_fragment>', `
-vec2 q=vP/${(HALF * 2).toFixed(1)}+.5; vec2 oq=abs(vP)-${HALF.toFixed(1)}; float out1=max(oq.x,oq.y); float in1=step(out1,0.);
+vec2 q=vP/${(HALF * 2).toFixed(1)}+.5; vec2 oq=abs(vP)-${HALF.toFixed(1)}; float out1=max(oq.x,oq.y); float in1=step(out1,0.), hit=0.;
 vec3 a=texture2D(tA,q).rgb*in1; vec4 D=(texture2D(tD,q)-.5)*6.+(1.-in1)*9.; vec4 I=min(D.r,D.g)<1.?own(q):vec4(0.);
 float rid=I.r+I.g*256., wid=I.b+I.a*256.; vec4 rs=row(rid,0.), ws=row(wid,0.), rf=row(rid,32.), wf=row(wid,32.);
 vec3 cel=texture2D(tC,q).rgb; float litter=cel.r, green=cel.g;
@@ -66,8 +74,9 @@ vec3 grass=mix(mix(vec3(.17,.17,.055),vec3(.07,.145,.03),green),vec3(.125,.185,.
 float lush=smoothstep(.62-green*.42,.72-green*.42,n1*.6+n2*.4);
 vec3 c=mix(dirtC,grass,lush);
 c=mix(c,mix(grass,dirtC,smoothstep(.6,.72,n2)*(1.-green)),smoothstep(.45,.55,a.g));
-vec3 conc=vec3(.225,.22,.205)*(.8+.35*n2)*(1.-.5*joint(vP,vec2(3.,3.),.02,mid)); conc=mix(conc,dirtC,smoothstep(.6,.66,fbm(vP*.4+9.))*.7);
-c=mix(c,conc,smoothstep(.45,.55,a.r)*.92);
+float gravel=smoothstep(.12,.2,a.r)*(1.-smoothstep(.45,.55,a.r))*step(a.g,.3); c=mix(c,mix(dirtC,vec3(.25,.235,.205)*(.7+.5*n3*far+.15*(1.-far)),.65),gravel*smoothstep(.6,.44,n1*.7+n2*.3)*.8);
+vec3 conc=vec3(.225,.22,.205)*(.72+.3*n2+.22*h21(floor(vP/3.))*mid)*(1.-.5*joint(vP,vec2(3.,3.),.02,mid)); conc=mix(conc,vec3(.1,.098,.095),smoothstep(.62,.68,fbm(vP*.16+40.))*.6); conc=mix(conc,mix(dirtC,grass,step(.5,n2)),smoothstep(.55,.63,fbm(vP*.3+9.))*.8); conc=mix(conc,mix(dirtC,grass,.45)*.9,joint(vP,vec2(3.,3.),.05,mid)*smoothstep(.45,.65,n1)*.7);
+c=mix(c,conc,smoothstep(.36,.62,a.r+(n2-.5)*.3)*.94);
 vec3 rubber=mix(vec3(.26,.09,.06),vec3(.07,.13,.1),step(.5,vn(floor(vP/9.)*3.1)))*(.85+.2*n3); c=mix(c,mix(rubber,dirtC,.35*step(.55,n2)),smoothstep(.45,.55,a.b)*.9);
 // car parks: old plain asphalt
 c=mix(c,vec3(.115,.115,.113)*(.85+.25*n1+.12*n3*far),inside(D.a));
@@ -113,6 +122,8 @@ c*=1.-.35*far*step(D.g,0.)*smoothstep(-.14,0.,D.r)*step(D.r,0.); // gutter shado
 vec3 bed=vec3(.185,.17,.155)*(.6+.75*h21(floor(vP*11.))*far+.35*(1.-far)); bed=mix(bed,grass,smoothstep(.55,.65,n1)*.5); c=mix(c,mix(bed,vec3(.19,.188,.18)*(.85+.25*n2)*(1.-.5*joint(vP,vec2(1.5),.02,far)),max(road,inside(D.g))),inside(D.b));
 // filth where garbage is not collected
 c=mix(c,c*vec3(.55,.49,.41),smoothstep(.35,1.,litter)*smoothstep(.35,.75,fbm(vP*.28+13.)+litter*.25)*max(inside(D.g),road)*.75);
+// the street you clicked: a faint warm wash with a brighter rim
+if(uSel>.5){ float onR=step(abs(rid-uSel),.1)*road, onW=step(abs(wid-uSel),.1)*inside(D.g)*(1.-road), rim=max(onR*smoothstep(-.35,-.1,D.r),onW*smoothstep(-.3,-.08,D.g)); hit=max(onR,onW); c=mix(c,c*1.25+vec3(.10,.075,.02),hit*uSelT*.8); c=mix(c,vec3(.75,.6,.25),rim*uSelT*.6); }
 // beyond the district the city becomes a pale paper model
 float o=smoothstep(-2.,3.,out1); vec3 paper=vec3(.55,.535,.49)*(.98+.04*n1); c=mix(c,paper,o); c=mix(c,vec3(.055,.17,.12),1.-smoothstep(.35,.35+max(fwidth(out1),.05),abs(out1)));
 vec3 lamp=texture2D(uLamps,q).rgb*in1; totalEmissiveRadiance+=c*lamp*vec3(1.,.66,.32)*uNight*3.4;
@@ -129,6 +140,7 @@ diffuseColor.rgb=c;`);
       const put = (id: number, c: number, w: number, m: number, f: number) => { st[id * 4] = c * 255; st[id * 4 + 1] = w * 255; st[id * 4 + 2] = m * 32; st[id * 4 + 3] = f; };
       streets.forEach((s, i) => put(i + 1, s.c, s.w, s.m, ROADMAT[map.roads[i]?.s ?? 'asphalt'] + (s.t > 0 ? 8 : 0)));
       for (let k = 0; k < 400; k++) { const id = sf.aprons + 1 + k, b = sim.s.b[k]; if (b && id < 2048) put(id, 0, b.works === 'done' ? 0.95 : b.cond * 0.8 + 0.1, [0, 4, 2, 0, 1][Math.floor(h(k, 92) * 5)], 0); }
+      for (let k = 0; k < 72; k++) put(sf.aprons + 401 + k, 0, 0.35 + (Math.floor(k / 8) % 3) * 0.2, [3, 4, 0][Math.floor(k / 24)], 0);
       tSt.needsUpdate = true;
     },
     kind(x, z) { const i = Math.floor((x + HALF) * 2), j = Math.floor((z + HALF) * 2); if (i < 0 || j < 0 || i > 2047 || j > 2047) return { road: false, walk: false, grass: false, hard: false }; const k = (j * 2048 + i) * 4; return { road: sf.near(sf.road, x, z) < 0.15, walk: sf.near(sf.walk, x, z) < 0, grass: areas[k + 1] > 90, hard: areas[k] > 90 || areas[k + 2] > 90 || sf.near(sf.tram, x, z) < 0.3 || sf.near(sf.lot, x, z) < 0.2 }; },
@@ -186,3 +198,5 @@ diffuseColor=vec4(c,vA*wear*mix(.92,1.,vRail)); totalEmissiveRadiance+=c*texture
 }
 /** World size of one pixel at one metre distance; set by the camera. */
 export const PX = { value: 0.001 };
+/** Street picked by the player: its id in the ground shader, and how strongly it is lit. */
+export const SEL = { id: { value: 0 }, t: { value: 0 } };

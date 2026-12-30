@@ -9,6 +9,8 @@ export interface BinDef { x: number; z: number; rot: number; main: 0 | 1; street
 export interface CityMap {
   name: string; buildings: BuildingDef[]; roads: Road[]; foot: { n: number[]; p: P[]; w: number; steps?: 1; s?: Surf; x?: 1 }[];
   tram: { n: number[]; p: P[] }[]; rail: { p: P[] }[]; areas: { a: 'grass' | 'play' | 'concrete' | 'lot'; p: P[] }[];
+  /** Access to doors, gates and shops: belongs to no street, so nobody maintains it. */
+  paths: { p: P[]; w: number; s: Surf; use: string }[]; lots: { x: number; z: number; a: number; w: number; d: number }[]; waste: P[];
   trees: P[]; bins: BinDef[]; lamps: P[]; benches: P[]; crossings: P[]; stops: { x: number; z: number; rot: number; tram?: 1 }[]; fences: { t: 'concrete' | 'school' | 'kindergarten'; p: P[]; depot?: 1 }[];
 }
 export const HALF = 512;

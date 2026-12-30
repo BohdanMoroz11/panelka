@@ -1,7 +1,7 @@
 // Packs quads into one compact mesh. Every vertex carries a material id so a whole building is a single draw call.
 import * as THREE from 'three';
 
-export const M = { plain: 0, panel: 1, brick: 2, window: 3, plaster: 4, metal: 5, tiles: 6, bitumen: 7, sign: 8, net: 9, smooth: 10, glazing: 11, shop: 12, boards: 13, bars: 14, leaves: 15, carGlass: 16, yard: 17, mesh: 18, glass: 19 } as const;
+export const M = { plain: 0, panel: 1, brick: 2, window: 3, plaster: 4, metal: 5, tiles: 6, bitumen: 7, sign: 8, net: 9, smooth: 10, glazing: 11, shop: 12, boards: 13, bars: 14, leaves: 15, carGlass: 16, yard: 17, mesh: 18, glass: 19, paint: 20, lens: 21, tag: 22 } as const;
 export type V3 = [number, number, number];
 
 const cache = new Map<string, V3>();

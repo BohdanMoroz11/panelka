@@ -1,11 +1,12 @@
 # panelka
 
-A city management game about looking after a real post-socialist neighbourhood. You run Banishora in Sofia, and every decision shows up on the street: garbage, balconies, scaffolding, potholes, weeds.
+A city management game about looking after a real post-socialist neighbourhood. You run Banishora in Sofia, and every decision shows up on the street: garbage, graffiti, balconies, scaffolding, potholes, weeds.
 
 | May 2027 | Two years of good decisions later |
 |---|---|
 | ![Before](docs/estate.jpg) | ![After](docs/later.jpg) |
-| ![Street level](docs/street.jpg) | ![Night](docs/dusk.jpg) |
+| ![Street level](docs/street.jpg) | ![Dusk](docs/dusk.jpg) |
+| ![Graffiti](docs/graffiti.jpg) | ![Industrial yards](docs/industry.jpg) |
 
 ## Play
 
@@ -20,14 +21,15 @@ The pale model city beyond the green line is outside your district.
 
 ## What is real and what is made up
 
-Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards, some shops, balconies, abandoned houses, budgets and every shop sign are invented by the game. It makes no claim about any real building.
+Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, budgets and every shop sign are invented by the game. It makes no claim about any real building.
 
 ## How it fits together
 
 - `tools/`: `map:fetch` downloads the area, `map:build` turns it into `public/maps/*.json`. The area is set in `tools/area.mjs`.
 - `src/sim.ts`: the simulation, with no rendering in it. `npm test` covers it.
 - `src/buildings.ts`: builds every facade from the footprint and the building's current state.
-- `src/models.ts`: cars, trams, trolleybuses, people and dogs.
+- `src/vehicles.ts`, `src/figures.ts`, `src/plants.ts`, `src/models.ts`: cars, buses and trucks; people and dogs; trees and weeds; trams. `node tools/models.mjs <dir> cars people trees` renders them up close.
+- `src/industry.ts`: what stands in storage lots and on waste ground.
 - `src/surface.ts`, `src/ground.ts`: which street owns each spot, and how its material and wear are drawn.
 - `src/material.ts`: the shader for concrete, plaster, windows, shop interiors and grime.
 - `src/traffic.ts`, `src/people.ts`: everything that moves.

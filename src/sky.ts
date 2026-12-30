@@ -1,7 +1,7 @@
 // Sun, sky, seasons, and Vitosha on the southern horizon.
 import * as THREE from 'three';
 import { U, NOISE } from './material.ts';
-import { seasonUniforms } from './props.ts';
+import { seasonUniforms } from './plants.ts';
 import { clamp, h } from './rng.ts';
 import { Builder, rgb } from './builder.ts';
 import { HALF } from './map.ts';

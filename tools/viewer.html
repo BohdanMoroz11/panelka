@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><title>panelka model viewer</title><style>body{margin:0;background:#b9c4c6}</style>
+<script type="module">
+// Every model on a plain floor, close up. Used by tools/models.mjs, or open /tools/viewer.html#cars in the dev server.
+import * as THREE from 'three';
+import { cityMaterial, U } from '../src/material.ts';
+import { makeAtlas } from '../src/atlas.ts';
+import * as V from '../src/vehicles.ts';
+import * as MO from '../src/models.ts';
+const mods = import.meta.glob('../src/{figures,plants}.ts', { eager: true }), F = mods['../src/figures.ts'], P = mods['../src/plants.ts'];
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.12; document.body.append(r.domElement); r.setSize(innerWidth, innerHeight);
+const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 0.1, 400); sc.background = new THREE.Color('#b9cfdd');
+sc.add(new THREE.HemisphereLight('#cfe2f2', '#8a8172', 1.9)); const sun = new THREE.DirectionalLight('#fff1d8', 2.6); sun.position.set(18, 26, 22); sun.castShadow = true; sun.shadow.mapSize.set(4096, 4096); Object.assign(sun.shadow.camera, { left: -22, right: 22, top: 22, bottom: -22, far: 90 }); sun.shadow.normalBias = 0.03; sc.add(sun);
+const fl = new THREE.Mesh(new THREE.PlaneGeometry(200, 200).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#8d8c86' })); fl.receiveShadow = true; sc.add(fl);
+U.uAtlas.value = makeAtlas(); const lampless = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); lampless.needsUpdate = true; U.uLamps.value = lampless; const mat = cityMaterial();
+const put = (g, x, z, rot, color, m = mat) => { const o = new THREE.InstancedMesh(g, m, 1); o.setMatrixAt(0, new THREE.Matrix4().makeRotationY(rot).setPosition(x, 0, z)); if (color) o.setColorAt(0, new THREE.Color(color)); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; sc.add(o); return o; };
+window.show = (what, az = 0.6) => {
+  sc.children.filter((o) => o.isInstancedMesh || o.isGroup).forEach((o) => sc.remove(o)); let look = [0, 0.6, 0], d = 15, h = 3.4;
+  if (what === 'cars' || what === 'carsback') { for (let t = 0; t < V.CAR_TYPES; t++) put(V.carGeometry(t), ((t % 4) - 1.5) * 3.1, t < 4 ? 1.8 : -4.2, (what === 'cars' ? -1 : 1) * 1.05, V.carColor(t, [0.63, 0.32, 0.1, 0.2, 0.7, 0.45, 0][t])); d = 17; h = 5; look = [0, 0.3, -0.6]; }
+  if (what.startsWith('car:')) { const t = +what[4]; put(V.carGeometry(t), 0, 0, az, V.carColor(t, 0.6)); d = 8.2; h = 2; look = [0, 0.7, 0]; }
+  if (what === 'big') { put(V.busGeometry('trolley'), 0, 3, -0.45); put(V.busGeometry('bus'), 1, -3, Math.PI - 0.5); put(V.garbageTruck(), -9, -2, -0.6); d = 34; h = 9; look = [-1, 1, 0]; }
+  if (what === 'people' && F) { F.sheet(put); d = 9; h = 1.7; look = [0, 0.9, 0]; }
+  if (what === 'walk' && F) { F.sheet(put, true); d = 9; h = 1.5; look = [0, 0.9, 0]; }
+  if (what.startsWith('face') && F) { F.sheet(put); d = 3; h = 1.6; look = [+(what.split(':')[1] ?? 0), 1.45, 0]; }
+  if ((what === 'trees' || what === 'autumn' || what === 'plants') && P) { P.sheet(put, what); d = what === 'plants' ? 13 : 44; h = what === 'plants' ? 3 : 7; look = [0, what === 'plants' ? 0.6 : 4, 0]; }
+  cam.position.set(look[0], look[1] + h * 0.8, look[2] + d); cam.lookAt(...look); r.render(sc, cam);
+};
+window.tris = () => { const o = {}; for (let t = 0; t < V.CAR_TYPES; t++) o['car' + t] = [V.carGeometry(t).index.count / 3, V.carGeometry(t, true).index.count / 3]; o.bus = [V.busGeometry('bus').index.count / 3, V.busGeometry('bus', true).index.count / 3]; return o; };
+window.ready = true; if (location.hash) show(location.hash.slice(1));
+</script>

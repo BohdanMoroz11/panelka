@@ -3,7 +3,7 @@ import * as THREE from 'three';
 
 export const U = {
   uNight: { value: 0 }, uSnow: { value: 0 }, uTime: { value: 0 }, uSky: { value: new THREE.Color('#9fc0dc') },
-  uAtlas: { value: null as THREE.Texture | null }, uLamps: { value: null as THREE.Texture | null },
+  uAtlas: { value: null as THREE.Texture | null }, uLamps: { value: null as THREE.Texture | null }, uTags: { value: 0.7 },
 };
 export const NOISE = /* glsl */ `
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
@@ -30,7 +30,7 @@ vW=(modelMatrix*wp4).xyz; vWN=normalize(mat3(modelMatrix)*vWN);`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vCol; varying vec2 vU; varying vec3 vInfo; varying vec3 vW; varying vec3 vWN;
-uniform float uNight,uSnow,uTime; uniform vec3 uSky; uniform sampler2D uAtlas,uLamps;
+uniform float uNight,uSnow,uTime,uTags; uniform vec3 uSky; uniform sampler2D uAtlas,uLamps;
 ${NOISE}
 float line(float x,float w){float d=abs(fract(x+.5)-.5);float a=fwidth(x);return (1.-smoothstep(w,w+a*1.5,d))*clamp(w*3./max(a,1e-5),0.,1.);}`)
       .replace('#include <color_fragment>', `
@@ -73,6 +73,7 @@ if(m==1){ // concrete panels with tarred joints
 }else if(m==5){ c*=.78+.3*abs(fract(u.x*5.)-.5)*2.; float r=smoothstep(.62,.75,fbm(side*1.3)+dirt*.22); c=mix(c,vec3(.2,.075,.03),r*.8); }
 else if(m==6){ float r=fract(u.y*3.2); c*=.62+.45*r; c*=.85+.3*h21(floor(vec2(u.x*4.5,u.y*3.2))); c=mix(c,vec3(.1,.11,.06),smoothstep(.55,.8,fbm(vW.xz*.8))*dirt); }
 else if(m==7){ c*=.8+.35*fbm(vW.xz*.45); c=mix(c,c*.55,line(vW.x*.5+vW.z*.1,.012)); }
+else if(m==22){ vec4 t=texture2D(uAtlas,u); cov=t.a*step(sd,uTags)*.94; c=t.rgb; } // paint on things that belong to nobody: fades as the district gets cleaner
 else if(m==8){ vec4 t=texture2D(uAtlas,u); if(t.a<.35)discard; c=t.rgb; glow+=t.rgb*uNight*sd*1.1; }
 else if(m==9){ vec2 q=abs(fract(u*vec2(2.,2.))-.5); cov=.8+.08*sin(u.x*2.+uTime*1.3+u.y); c*=.75+.3*vn(u*vec2(.8,.3)+uTime*.25); }
 else if(m==12){ // shop windows: look past the glass into a furnished room 0.9 m deep
@@ -98,9 +99,12 @@ else if(m==14){ float w=u.x*8., aa=max(fwidth(w),.001), b=abs(fract(w)-.5), v=ma
 else if(m==16){ c=mix(vec3(.018,.024,.028),uSky,.14+.7*fres); }
 else if(m==17){ float a=fbm(vW.xz*.7), b2=vn(vW.xz*8.); vec3 soil=vec3(.17,.12,.075)*(.8+.4*b2), gr=mix(vec3(.09,.15,.035),vec3(.15,.19,.06),b2)*(.75+.5*a); c=mix(soil,gr,smoothstep(.5-sd*.45,.6-sd*.45,a)); }
 else if(m==19){ c=mix(c*.6,uSky,.35+.4*fres); cov=.38+.4*fres; }
+else if(m==20){ // car paint: soft sky on the shoulders, a horizon line along the flanks
+  vec3 R=reflect(-V,vWN); float hz=smoothstep(-.12,.16,R.y); vec3 env=mix(vec3(.05,.05,.052),mix(uSky*1.25,uSky*.75,smoothstep(.1,.9,R.y)),hz); c=mix(c*(.86+.14*hz),env,0.05+.32*fres); c*=1.-.35*dirt*smoothstep(.75,.2,vW.y); }
+else if(m==21){ c=mix(c,uSky,.04+.25*fres); glow+=c*uNight*.5; }
 else if(m==18){ vec2 w=vec2(u.x+u.y,u.x-u.y)/.09, d=abs(fract(w)-.5), aa=max(fwidth(w),vec2(.001)); vec2 q=smoothstep(vec2(.43)-aa*.5,vec2(.43)+aa*.5,d); cov=mix(max(q.x,q.y),.24,smoothstep(.4,.9,max(aa.x,aa.y))); }
 else if(m==15){ c*=.75+.5*h21(floor(vW.xz*3.)+floor(vW.y*3.)); }
-if(vertical&&m!=18&&m!=3&&m!=8&&m!=9&&m!=12&&m!=11&&m!=16){
+if(vertical&&m!=18&&m!=3&&m!=8&&m!=22&&m!=9&&m!=12&&m!=11&&m!=16&&m!=20&&m!=21){
   float streak=smoothstep(.45,.95,vn(vec2(side.x*1.7,side.y*.09))*.75+vn(vec2(side.x*6.,side.y*.25))*.35);
   c=mix(c,c*vec3(.42,.4,.37),streak*dirt*.75);
   c*=1.-.28*dirt*smoothstep(1.6,0.,vW.y);

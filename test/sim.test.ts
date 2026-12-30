@@ -77,3 +77,16 @@ test('policy status goes from notice to a measured pace', () => {
   const s = run(20); s.setPolicy('balcony', 2); s.tickDay(); assert.match(s.status('balcony').pace, /takes effect in 29 days/); const a = s.metrics().balcony;
   for (let i = 0; i < 28; i++) s.tickDay(); assert.ok(s.metrics().balcony >= a, 'nothing changes during the notice'); for (let i = 0; i < 120; i++) s.tickDay(); console.log(s.status('balcony').pace); assert.match(s.status('balcony').pace, /^Falling/);
 });
+
+test('graffiti: spreads when ignored, painting over leaves patches, proper cleaning keeps walls clear', () => {
+  const at = (level: number) => run(365, (s) => { s.s.money = 5e6; s.s.policy.graffiti = level; }), start = run(0).tagAvg(), none = at(0), buff = at(1), clean = at(2), patches = (s: Sim) => avg(s.s.b.map((b) => b.buff));
+  console.log('graffiti start', start.toFixed(2), 'left alone', none.tagAvg().toFixed(2), 'painted over', buff.tagAvg().toFixed(2), 'cleaned', clean.tagAvg().toFixed(2), 'patches', patches(buff).toFixed(2));
+  assert.ok(none.tagAvg() > start && buff.tagAvg() < start && clean.tagAvg() < buff.tagAvg());
+  assert.ok(patches(buff) > 0.05 && patches(clean) < 0.01);
+  const s = run(0), i = s.s.b.reduce((m, b, k) => (b.tags > s.s.b[m].tags ? k : m), 0), money = s.s.money; assert.equal(s.cleanWalls(i), null); assert.ok(s.s.b[i].tags === 0 && s.s.money < money); assert.notEqual(s.cleanWalls(i), null);
+});
+
+test('saves from before graffiti still load', () => {
+  const old = JSON.parse(JSON.stringify(run(30).s)); delete old.policy.graffiti; for (const b of old.b) { delete b.tags; delete b.buff; }
+  const s = new Sim(map, old); for (let i = 0; i < 40; i++) s.tickDay(); assert.ok(Number.isFinite(s.tagAvg()) && s.tagAvg() > 0 && Number.isFinite(s.s.money)); assert.ok(s.s.b.every((b) => Number.isFinite(b.tags) && Number.isFinite(b.buff)));
+});

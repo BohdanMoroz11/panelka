@@ -9,6 +9,7 @@ const POL: { key: keyof Policy; title: string; opts: string[]; cost?: (v: number
   { key: 'trucks', title: 'Garbage trucks', opts: ['0', '1', '2', '3', '4', '5', '6'], cost: (v) => v * COST.truck, text: (v, s) => `Empties ${v * SITES_PER_TRUCK} of ${s.binDefs.length} container sites a day.` },
   { key: 'roads', title: 'Streets and pavements', opts: ['None', 'Patching', 'Repairs', 'Full'], cost: (v) => COST.roads[v], text: (v) => ['Every street slowly wears out.', 'Crews patch the very worst holes. Nothing is properly rebuilt.', 'Digs up the worst streets, about 4 at a time. A month of works, then new asphalt and paving.', 'Same, but about 11 streets at a time, footpaths too. Expect cones everywhere.'][v] },
   { key: 'greens', title: 'Yards and greenery', opts: ['None', 'Basic', 'Good', 'Lush'], cost: (v) => COST.greens[v], text: (v) => ['Yards turn to bare dirt.', 'Mowed now and then.', 'Grass comes back between the blocks.', 'Proper green yards.'][v] },
+  { key: 'graffiti', title: 'Graffiti', opts: ['Leave it', 'Paint over', 'Clean properly'], cost: (v) => COST.graffiti[v], text: (v) => ['Every free wall fills up sooner or later.', 'Crews roll grey over the worst walls, three buildings a day. The patches never quite match.', 'Five buildings a day are cleaned and repainted properly. New tags still appear, but they do not last.'][v] },
   { key: 'reno', title: 'Block renovation programme', opts: ['Off', 'Small', 'Medium', 'Large'], text: (v, s) => { const n = (w: string) => s.s.b.filter((b) => b.works === w).length; return (v ? 'Invites the worst blocks each month. Residents still have to agree.' : 'No automatic invitations. You can still click a block and offer it.') + ` ${n('consent')} deciding, ${n('tender')} waiting to start, ${n('works')} in scaffolding.`; } },
   { key: 'balcony', title: 'Balcony rules', opts: ['Anything goes', 'No new ones', 'Restore'], text: (v) => ['People enclose and insulate as they please, so it slowly spreads.', 'New ones are banned. Old ones go when flats change hands, a few each month. Costs a little approval.', 'Owners must return the façade to the original, one flat at a time over about two years. Costs approval and makes people less keen on renovation.'][v] },
   { key: 'vacant', title: 'Abandoned houses', opts: ['Ignore', 'Vacancy tax', 'Tax + clean-up'], text: (v) => ['Heirs argue, roofs fall in.', 'Owners are pushed to restore the house or sell it. Sold plots become new blocks.', 'The same tax, and the city clears the plots and boards them up (€3.5k each).'][v] },
@@ -59,7 +60,7 @@ export class UI {
     const nk = S.notes.slice(0, 4).map((n) => n.day + n.text).join(); if (nk !== this.noteKey) { this.noteKey = nk; this.notes.replaceChildren(...S.notes.slice(0, 4).map((n) => { const b = el('button', n.good === undefined ? '' : n.good ? 'good' : 'bad'); b.append(el('small', 'num', dateOf(n.day).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })), n.text); b.onclick = () => this.hooks.go(n); return b; })); }
     this.drawInfo();
   }
-  private meter(label: string, v: number, text: string, mark?: number, invert = false) { const d = el('div', 'meter'), r = el('div'), t = el('span', 'track'), q = invert ? 1 - v : v, i = el('i', q < 0.35 ? 'bad' : q < 0.6 ? 'mid' : ''); r.append(el('span', '', label), el('span', 'num', text)); i.style.width = Math.min(100, v * 100) + '%'; t.append(i); if (mark) { const u = el('u'); u.style.left = mark * 100 + '%'; t.append(u); } d.append(r, t); return d; }
+  private meter(label: string, v: number, text: string, mark?: number, invert = false) { const d = el('div', 'meter'), r = el('div'), t = el('span', 'track'), q = invert ? 1 - v * 1.4 : v, i = el('i', q < 0.35 ? 'bad' : q < 0.6 ? 'mid' : ''); r.append(el('span', '', label), el('span', 'num', text)); i.style.width = Math.min(100, v * 100) + '%'; t.append(i); if (mark) { const u = el('u'); u.style.left = mark * 100 + '%'; t.append(u); } d.append(r, t); return d; }
   private drawInfo() {
     const p = this.pick; this.info.hidden = !p; if (!p) return; const s = this.sim, S = s.s, body: HTMLElement[] = [], acts: [string, () => string | null, boolean][] = []; let title = '', kind = '', say = '', why: { text: string; v: number }[] = [];
     if ('street' in p) {
@@ -70,7 +71,7 @@ export class UI {
       if (b.build < 0) say = 'The old house is gone. The developer is preparing the plot.';
       else if (b.build < 1) body.push(this.meter('Construction', b.build, Math.round(b.build * 100) + '%'));
       else {
-        body.push(this.meter('Condition', b.cond, Math.round(b.cond * 100) + '%'));
+        body.push(this.meter('Condition', b.cond, Math.round(b.cond * 100) + '%')); if (b.tags > 0.03 || b.buff > 0.03) body.push(this.meter(b.tags > 0.03 ? 'Walls under graffiti' : 'Walls painted over in patches', Math.max(b.tags, b.tags > 0.03 ? 0 : b.buff), Math.round((b.tags > 0.03 ? b.tags : b.buff) * 100) + '%', undefined, true));
         if (b.kind === 'panel' || b.kind === 'brick') {
           body.push(this.meter('Improvised balconies and insulation', b.chaos, Math.round(b.chaos * 100) + '%', undefined, true));
           if (b.works === 'none' || b.works === 'consent') { body.push(this.meter(b.works === 'none' ? 'Would sign today' : 'Signed so far', b.consent, `${Math.round(b.consent * 100)}% of ${Math.round(CONSENT_NEEDED * 100)}% needed`, CONSENT_NEEDED)); why = s.reasons(p.b); }
@@ -79,6 +80,7 @@ export class UI {
           if ((b.works === 'none' || b.works === 'consent') && !b.full) { const c = s.renoCost(p.b); acts.push([`Pay residents' share too, ${eur(c * 1.6)} in total`, () => { if (b.works === 'none') s.offerRenovation(p.b); return s.payInFull(p.b); }, true]); }
           if (b.works === 'none') acts.unshift(['Offer renovation to residents', () => s.offerRenovation(p.b), true]);
         } else if (b.derelict) say = b.clean ? 'Abandoned, but cleaned and boarded up by the city.' : 'Abandoned. The heirs cannot agree what to do with it.';
+        if (b.tags > 0.08 || b.buff > 0.08) acts.push([`Clean the walls, ${eur(s.cleanCost(p.b))}`, () => s.cleanWalls(p.b), S.money >= s.cleanCost(p.b)]);
       }
     } else {
       const b = S.bins[p.bin], d = s.binDefs[p.bin]; title = d.street || 'Garbage containers'; kind = `${b.n} ${{ street: 'open containers at the kerb', screened: 'containers behind a screen', underground: 'underground containers' }[b.mode]}, ${b.load} homes`;

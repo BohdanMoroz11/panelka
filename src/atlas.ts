@@ -1,7 +1,8 @@
 // All signs, posters and graffiti are drawn once into a single texture.
 import * as THREE from 'three';
+import { h } from './rng.ts';
 
-const W = 2048, H = 2048, ROW = 64;
+const W = 2048, H = 3072, ROW = 64;
 export type Cell = [number, number, number, number, number]; // u0,v0,u1,v1, width/height
 export const cells: Record<string, Cell[]> = {};
 
@@ -24,7 +25,7 @@ const SHOP: Record<string, [string, string, string][]> = {
 };
 const ALIAS: Record<string, string> = { fast_food: 'food', restaurant: 'food', bar: 'food', pub: 'food', bakery: 'bakery', florist: 'florist', flowers: 'florist', cafe: 'food', hardware: 'hardware', pawnbroker: 'pawnbroker', optician: 'optician', pet: 'pet', tailor: 'tailor', greengrocer: 'greengrocer', car_repair: 'car_parts', shoes: 'clothes', cosmetics: 'beauty', wine: 'alcohol' };
 export const shopSigns = (t: string): Cell[] => cells[ALIAS[t] ?? t] ?? cells.other;
-const TAGS = ['ЦСКА', 'ЛЕВСКИ', 'Обичам те Мими', 'БАНИШОРА', 'СФ 1887', 'KEIN', 'ОСТАВКА', 'Ники + Ели', 'PANEL BOYZ', '1948'];
+const TAGS = ['ЦСКА', 'Левски', 'Мими те обичам', 'БНШ', 'СФ 1887', 'Kein', 'ОСТАВКА', 'Ники + Ели', 'PNLK', '1948', 'zmey one', '1914', 'Тук бях', 'RISK', 'Бате Гойко', 'dust 2'];
 
 export function makeAtlas(): THREE.CanvasTexture {
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
@@ -45,13 +46,34 @@ export function makeAtlas(): THREE.CanvasTexture {
   for (const [k, list] of Object.entries(SHOP)) for (const [s, bg, fg] of list)
     cell(k, 400, ROW, (w, hh) => { g.fillStyle = bg; g.fillRect(0, 0, w, hh); text(s, w, hh, `bold $px "Arial Narrow", Arial, sans-serif`, fg); g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 3; g.strokeRect(1, 1, w - 2, hh - 2); });
   x = 0; y += ROW;
-  TAGS.forEach((s, i) => cell('graffiti', 340, ROW * 2, (w, hh) => {
-    g.translate(w / 2, hh / 2); g.rotate(-0.05 + (i % 3) * 0.04); g.translate(-w / 2, -hh / 2);
-    const col = ['#a3262a', '#23479c', '#1b1b1b', '#2c7a48', '#ddd', '#7b2f8c'][i % 6];
-    if (i % 3 === 0) { g.lineWidth = 9; g.strokeStyle = '#111'; g.font = `italic 900 ${hh * 0.5}px Impact, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.strokeText(s, w / 2, hh / 2, w * 0.92); g.fillStyle = col; g.fillText(s, w / 2, hh / 2, w * 0.92); }
-    else { g.font = `${hh * 0.42}px "Marker Felt", "Comic Sans MS", cursive`; g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(s, w / 2, hh / 2, w * 0.92); }
+  const rnd = (i: number, k: number) => h(i, k, 517);
+  const letters = (str: string, i: number, w: number, hh: number, size: number, wild: number, font: string, paint: (ch: string, layer: number) => void, layers: number) => {
+    g.font = font.replace('$', String(size)); const ws = [...str].map((c) => g.measureText(c).width * 0.86), tot = ws.reduce((p, q) => p + q, 0), k = Math.min(1, (w * 0.86) / tot);
+    for (let l = 0; l < layers; l++) { let px = w / 2 - (tot * k) / 2; [...str].forEach((c, j) => { g.save(); g.translate(px + (ws[j] * k) / 2, hh * (0.52 + (rnd(i, j) - 0.5) * 0.12 * wild)); g.rotate((rnd(i, j + 20) - 0.5) * 0.4 * wild); const q = 1 + (rnd(i, j + 40) - 0.4) * 0.3 * wild; g.scale(k * q, q); paint(c, l); g.restore(); px += ws[j] * k; }); }
+  };
+  const drip = (x0: number, y0: number, l: number, c: string, lw: number) => { g.strokeStyle = c; g.lineWidth = lw; g.lineCap = 'round'; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x0, y0 + l); g.stroke(); };
+  // Marker and spray tags: one colour, one go.
+  TAGS.forEach((s, i) => cell('tag', 256, 128, (w, hh) => {
+    const col = ['#151515', '#1d3f9a', '#a51f24', '#151515', '#e9e6de', '#6a2a86', '#1c6b3c', '#151515'][i % 8]; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineCap = g.lineJoin = 'round';
+    g.save(); g.transform(1, -0.08 + rnd(i, 1) * -0.1, -0.18, 1, hh * 0.1, 8); const f = ['italic 700 $px "Marker Felt", "Comic Sans MS", cursive', '400 $px "Bradley Hand", "Brush Script MT", cursive', '900 $px "Chalkduster", "Marker Felt", cursive'][i % 3]; let px = 62; g.font = f.replace('$', String(px)); const m = g.measureText(s).width; if (m > w * 0.8) { px *= (w * 0.8) / m; g.font = f.replace('$', String(px)); }
+    g.fillStyle = g.strokeStyle = col; g.lineWidth = i % 3 === 1 ? 4 : 2; g.fillText(s, w / 2, hh * 0.45); g.strokeText(s, w / 2, hh * 0.45); g.lineWidth = 5; g.beginPath(); g.moveTo(w * 0.16, hh * 0.76); g.quadraticCurveTo(w * 0.5, hh * (0.62 + rnd(i, 3) * 0.3), w * 0.86, hh * 0.72); if (i % 2) g.lineTo(w * 0.6, hh * 0.84); g.stroke(); g.restore();
+    for (let k = 0; k < 3; k++) drip(w * (0.25 + rnd(i, 5 + k) * 0.5), hh * 0.6, 8 + rnd(i, 9 + k) * 30, col, 2.5);
   }));
-  x = 0; y += ROW * 2;
+  x = 0; y += 128;
+  // Throw-ups: fat bubble letters, two colours and an outline, done in five minutes.
+  ['KEIN', 'SOFT', 'РИБА', 'ZMEY', 'TREK', 'МЪЖ', 'ОПА', 'BANI', 'DUST', 'ГРОМ', 'LEVI', 'NOVA'].forEach((s, i) => cell('throwup', 341, 160, (w, hh) => {
+    const [fill, line, glow] = [['#d9dde0', '#121416', ''], ['#e8b8c8', '#5a1540', ''], ['#8fc3dc', '#122a5a', '#f2f0ea'], ['#e6d34a', '#1a1a1a', ''], ['#c9ccce', '#7a1a1e', ''], ['#9ad08a', '#153d22', '#f2f0ea']][i % 6]; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    letters(s, i, w, hh, 112, 1, '900 $px "Arial Rounded MT Bold", "Arial Black", Arial', (c, l) => { if (l === 0) { if (glow) { g.strokeStyle = glow; g.lineWidth = 34; g.strokeText(c, 0, 0); } g.strokeStyle = line; g.lineWidth = 24; g.strokeText(c, 0, 0); } else { g.strokeStyle = line; g.lineWidth = 17; g.strokeText(c, 0, 0); g.strokeStyle = g.fillStyle = fill; g.lineWidth = 9; g.strokeText(c, 0, 0); g.fillText(c, 0, 0); g.fillStyle = 'rgba(255,255,255,.65)'; g.beginPath(); g.ellipse(-13, -26, 8, 4, -0.6, 0, 7); g.fill(); } }, 2);
+    for (let k = 0; k < 5; k++) drip(w * (0.15 + rnd(i, 60 + k) * 0.7), hh * 0.78, 6 + rnd(i, 70 + k) * 22, line, 3);
+  }));
+  x = 0; y += ROW * 3;
+  // Pieces: somebody's whole night. Colour fade, 3D block, background cloud.
+  ['БАНИШОРА', 'PANELKA', 'СОФИЯ', 'NORTH SIDE', 'МЕЧТА', 'ULTRA'].forEach((s, i) => cell('piece', 682, 190, (w, hh) => {
+    const [c0, c1, b0, cl] = [['#f2c230', '#d9402a', '#1a1a40', '#58a6c9'], ['#7ae0d0', '#2a5fc0', '#1a1030', '#e8a0b8'], ['#f08ab0', '#7a3ac0', '#101418', '#f0dc78'], ['#a8e060', '#1f8a5a', '#141414', '#d8d4e8'], ['#ffffff', '#4a9fd8', '#1b2350', '#f0a050'], ['#ff9a3a', '#c02a5a', '#181818', '#8fd0a0']][i]; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    g.fillStyle = cl; for (let k = 0; k < 26; k++) { g.beginPath(); g.arc(w * (0.07 + (k / 25) * 0.86), hh * (0.5 + (rnd(i, k) - 0.5) * 0.45), 24 + rnd(i, k + 30) * 20, 0, 7); g.fill(); }
+    letters(s, i + 50, w, hh, 138, 0.8, 'italic 900 $px Impact, "Arial Black", sans-serif', (c, l) => { if (l === 0) { g.strokeStyle = g.fillStyle = b0; g.lineWidth = 15; for (let q = 9; q >= 0; q -= 3) { g.strokeText(c, q, q); } } else if (l === 1) { const f = g.createLinearGradient(0, -60, 0, 60); f.addColorStop(0, c0); f.addColorStop(1, c1); g.strokeStyle = b0; g.lineWidth = 9; g.strokeText(c, 0, 0); g.fillStyle = f; g.fillText(c, 0, 0); g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2; g.strokeText(c, -2, -3); } }, 2);
+  }));
+  x = 0; y += ROW * 3;
   // Paper notices taped to every entrance door: obituaries, plumbers, flats wanted.
   for (let i = 0; i < 8; i++) cell('paper', 64, 96, (w, hh) => {
     const nec = i % 2 === 0; g.fillStyle = ['#f3efe3', '#fffbe8', '#e9ecef', '#ffe97a'][i % 4]; g.fillRect(0, 0, w, hh); g.fillStyle = '#222'; g.strokeStyle = '#222';
@@ -65,6 +87,12 @@ export function makeAtlas(): THREE.CanvasTexture {
   x = 0; y += 128;
   [['КЪЩА ЗА РЕМОНТ', 'ПРОДАВА СЕ'], ['ВНИМАНИЕ!', 'ОПАСНА СГРАДА'], ['СТРОИТЕЛЕН ОБЕКТ', 'ВХОД ЗАБРАНЕН'], ['ОБНОВЯВАНЕ', 'НА СГРАДАТА']].forEach(([a, b], i) =>
     cell(['forsale', 'danger', 'siteboard', 'renoboard'][i], 256, 128, (w, hh) => { g.fillStyle = ['#ffe14d', '#fff', '#1d4e9e', '#1d7a4a'][i]; g.fillRect(0, 0, w, hh); const f = ['#b3261e', '#c4211b', '#fff', '#fff'][i]; text(a, w, hh / 2, 'bold $px Arial', f); g.translate(0, hh / 2 - 6); text(b, w, hh / 2, 'bold $px Arial', f); }));
+  // Sprays of leaves for whatever grows behind the garden fences: fruit tree, vine and vegetables, neglected scrub.
+  x = 0; y += 128;
+  [[82, 42, 34, 15], [104, 36, 30, 17], [70, 30, 36, 7]].forEach(([hue, sat, len, wid], i) => cell('leaves', 256, 256, (w, hh) => {
+    for (let k = 0; k < 130; k++) { const q = (m: number) => h(k, m, i + 70), a = q(1) * 6.283, d = Math.sqrt(q(2)) * 104 * (0.75 + 0.25 * Math.sin(a * 3 + i)), l = len * (0.75 + q(3) * 0.5), v = wid * (0.8 + q(4) * 0.4), lum = 17 + (k / 130) * 20 + q(5) * 9; g.save(); g.translate(w / 2 + Math.cos(a) * d, hh / 2 + Math.sin(a) * d); g.rotate(a + (q(6) - 0.5) * 1.8); g.fillStyle = `hsl(${hue + q(7) * 14 - 7},${sat}%,${lum}%)`; g.beginPath(); g.moveTo(-l / 2, 0); g.bezierCurveTo(-l * 0.3, -v, l * 0.2, -v * 0.8, l / 2, 0); g.bezierCurveTo(l * 0.2, v * 0.8, -l * 0.3, v, -l / 2, 0); g.fill(); g.strokeStyle = `hsl(${hue},${sat}%,${lum * 0.8}%)`; g.lineWidth = 1.2; g.beginPath(); g.moveTo(-l / 2, 0); g.lineTo(l / 2, 0); g.stroke(); g.restore(); }
+  }));
+  if (y + 256 > H) console.warn('atlas is full');
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;

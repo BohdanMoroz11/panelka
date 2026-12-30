@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { h, pick, clamp } from './rng.ts';
 import { HALF, type CityMap, type P } from './map.ts';
-import { CAR_TYPES, carColor, carGeometry, carType, garbageTruck, tramCar } from './models.ts';
+import { tramCar } from './models.ts';
+import { CAR_TYPES, carColor, carGeometry, carType, garbageTruck } from './vehicles.ts';
 import type { Sim } from './sim.ts';
 
 interface Link { to: number; w: number; c: number; ow: boolean }
@@ -34,6 +35,9 @@ export class Graph {
   nearest(x: number, z: number): number { let b = -1, bd = Infinity; for (const [n, p] of this.pos) { const d = Math.hypot(p[0] - x, p[1] - z); if (d < bd && this.out.get(n)?.length) { bd = d; b = n; } } return b; }
 }
 
+/** How far right of the centre line cars drive. Parked cars keep clear of it. */
+export function laneOffset(r: { c: number; w: number; ow?: 1 | boolean }, salt: number): number { const lanes = r.c === 4 ? 3 : r.c === 3 && r.ow ? 2 : 1; return r.ow ? (lanes > 1 ? ((salt % lanes) - (lanes - 1) / 2) * (r.w / lanes) * -1 : 0) : r.w * 0.23; }
+
 type Mode = 'car' | 'tram' | 'truck';
 class Vehicle {
   mode: Mode; g: Graph; len: number; vmax: number;
@@ -54,7 +58,7 @@ class Vehicle {
     const [X, Z] = this.g.pos.get(l.to)!, len = Math.hypot(X - x, Z - z) || 0.01;
     if (Math.max(Math.abs(x), Math.abs(z)) > HALF + 60) return false;
     // Keep right on two-way streets, pick a lane on wide one-way ones.
-    const lanes = l.c === 4 ? 3 : l.c === 3 && l.ow ? 2 : 1, off = this.mode === 'tram' ? 0 : l.ow ? (lanes > 1 ? ((this.salt % lanes) - (lanes - 1) / 2) * (l.w / lanes) : 0) : l.w * 0.23;
+    const off = this.mode === 'tram' ? 0 : laneOffset(l, this.salt);
     const nx = -(Z - z) / len, nz = (X - x) / len, base = this.pts.at(-1)?.d ?? 0;
     const inset = this.mode === 'tram' ? 0 : Math.min(len * 0.3, 2.2);
     for (const t of inset ? [inset, len - inset] : this.pts.length ? [len] : [0, len]) { const q = { x: x + ((X - x) * t) / len + nx * off, z: z + ((Z - z) * t) / len + nz * off, d: 0 }, o = this.pts.at(-1); q.d = o ? o.d + Math.hypot(q.x - o.x, q.z - o.z) : base; this.pts.push(q); }
@@ -66,7 +70,7 @@ class Vehicle {
 }
 
 export class Traffic {
-  root = new THREE.Group(); cars: Vehicle[] = []; road: Graph; rails: Graph;
+  root = new THREE.Group(); cars: Vehicle[] = []; gaveUp = 0; road: Graph; rails: Graph;
   private carMesh: THREE.InstancedMesh[]; private tramMesh: THREE.InstancedMesh[]; private truckMesh: THREE.InstancedMesh; private siteNode: number[]; private seed = 1;
   constructor(map: CityMap, sim: Sim, mat: THREE.Material) {
     this.road = Graph.build(map.roads.filter((r) => !r.depot)); this.rails = Graph.build(map.tram, true);
@@ -80,7 +84,7 @@ export class Traffic {
     for (let i = 0; i < 6; i++) { const v = new Vehicle('truck', this.road, 7.5, 7, i * 11 + 3); v.model = i; this.cars.push(v); }
   }
   /** Where the trams are now, e.g. to follow one. */
-  update(dt: number, sim: Sim, player: { x: number; z: number } | null) {
+  update(dt: number, sim: Sim, player: { x: number; z: number } | null, eye: { x: number; z: number } | null = null) {
     const live = this.cars.filter((c) => c.alive);
     for (const c of this.cars) {
       if (c.mode === 'truck') {
@@ -96,12 +100,14 @@ export class Traffic {
       const [ax, az] = c.at(c.s + 5), [hx, hz] = c.at(c.s), al = Math.hypot(ax - hx, az - hz) || 1; want *= clamp(((ax - hx) * c.dx + (az - hz) * c.dz) / al, 0.3, 1);
       // Whatever is in front, wait for it.
       const block = (x: number, z: number, r: number, look: number) => { const rx = x - hx, rz = z - hz, f = rx * c.dx + rz * c.dz; if (f > -0.5 && f < look && Math.abs(rx * c.dz - rz * c.dx) < r) want = Math.min(want, Math.max(0, (f - 2.4) * 1.1)); };
-      if (c.stuck < 6) for (const o of live) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 40) { const [tx, tz] = o.at(o.s - o.len); if (o.dx * c.dx + o.dz * c.dz > -0.4) { block(tx, tz, 1.5, 11); block(o.x, o.z, 1.5, 11); } }
+      for (const o of live) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 40) { const [tx, tz] = o.at(o.s - o.len); if (o.dx * c.dx + o.dz * c.dz > -0.4) { block(tx, tz, 1.5, 11); block(o.x, o.z, 1.5, 11); } }
       if (player) block(player.x, player.z, 1.4, 9);
       c.v += clamp(want - c.v, -9 * dt, 2.6 * dt); if (c.v < 0.15 && c.wait <= 0) c.stuck += dt; else if (c.v > 1.5) c.stuck = Math.max(0, c.stuck - dt * 2);
       c.s += Math.max(0, c.v) * dt;
       while (c.pts.at(-1)!.d < c.s + 8) if (!c.extend()) { if (c.pts.at(-1)!.d <= c.s + 0.5) c.alive = false; break; }
       while (c.pts.length > 4 && c.pts[2].d < c.s - c.len - 4) c.pts.shift();
+      // Nobody drives through anybody. A jam that will not clear dissolves once you are not looking.
+      if (c.stuck > (eye && Math.hypot(eye.x - c.x, eye.z - c.z) < 130 ? 40 : 12) && c.mode !== 'tram') { c.alive = false; this.gaveUp++; }
       if (c.alive) c.place();
     }
     this.draw();

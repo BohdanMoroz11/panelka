@@ -4,9 +4,10 @@ import { Sim, type Note, type Save } from './sim.ts';
 import { cityMaterial, U } from './material.ts';
 import { makeAtlas } from './atlas.ts';
 import { buildBuilding, heightOf, lookKey } from './buildings.ts';
-import { makeGround, PX } from './ground.ts';
+import { makeGround, PX, SEL } from './ground.ts';
 import { Surface } from './surface.ts';
 import { binKey, buildBin, fences, furniture, roadworks, lampSpots, Litter, parkedCars, trees, wires } from './props.ts';
+import { industry } from './industry.ts';
 import { Traffic } from './traffic.ts';
 import { People } from './people.ts';
 import { boundary, horizon, Sky } from './sky.ts';
@@ -34,7 +35,7 @@ async function main() {
   await progress(0.08, 'Pouring asphalt…');
   const sf = new Surface(map), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, shops); scene.add(ground.mesh, ground.marks, boundary());
   await progress(0.2, 'Planting lindens…');
-  const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf, mat); scene.add(parked, horizon()); mesh(fences(map, occ, sf).geometry());
+  const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.geometry()); for (const b of industry(map, occ)) mesh(b.geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf, mat); scene.add(parked, horizon()); mesh(fences(map, occ, sf).geometry());
   const works = mesh(roadworks(map, sim).geometry()); let worksKey = ''; const digKey = () => sim.s.streets.reduce((a, q, i) => (q.t > 0 ? a + i + ':' + Math.ceil(q.t / 4) + ' ' : a), '');
 
   const N = map.buildings.length, mains: THREE.Mesh[] = [], details: THREE.Mesh[] = [], keys: string[] = [];
@@ -47,7 +48,7 @@ async function main() {
   const buildSite = (i: number) => { const s = sim.s.bins[i], g = buildBin(map.bins[i], s, i).geometry(); binKeys[i] = binKey(s); if (binMesh[i]) { binMesh[i].geometry.dispose(); binMesh[i].geometry = g; } else { binMesh[i] = mesh(g); binMesh[i].userData.bin = i; occ.addSolid(map.bins[i].x, map.bins[i].z, s.n * 0.8 + 0.4, 0.6, map.bins[i].rot); } };
   map.bins.forEach((_, i) => buildSite(i));
   await progress(0.9, 'Waking the neighbours…');
-  const litter = new Litter(map, occ, ground, sim, mat); scene.add(litter.mesh);
+  const litter = new Litter(map, occ, ground, sim, mat); scene.add(litter.root);
   const traffic = new Traffic(map, sim, mat), people = new People(map, occ, ground, map.benches.filter(([x, z]) => Math.max(Math.abs(x), Math.abs(z)) < 500)); scene.add(traffic.root, people.root);
 
   // Pins over garbage sites when seen from above, so they can be found and clicked.
@@ -56,7 +57,19 @@ async function main() {
 
   const ctl = new Controls(cam, renderer.domElement, occ); cam.position.set(-40, 210, 390); ctl.map.target.set(20, 0, 60);
   let speed = 2, last = 2, hour = 9.5, hold = false;
-  const select = (p: Pick) => ui.select(p);
+  // What you clicked glows a little: the ground shader lights streets, these two light buildings and container sites.
+  const wash = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { t: SEL.t }, vertexShader: 'varying vec3 n,v;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalMatrix*normal;v=-p.xyz;gl_Position=projectionMatrix*p;}', fragmentShader: 'varying vec3 n,v;uniform float t;void main(){float f=1.-abs(dot(normalize(n),normalize(v)));gl_FragColor=vec4(1.,.82,.42,t*(.13+.3*f*f*f));}' })); wash.visible = false; wash.renderOrder = 3; wash.frustumCulled = false; scene.add(wash);
+  const band = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, uniforms: { t: SEL.t }, vertexShader: 'attribute float a;varying float v;void main(){v=a;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float v;uniform float t;void main(){gl_FragColor=vec4(1.,.8,.38,v*v*t);}' })); band.visible = false; band.renderOrder = 4; band.frustumCulled = false; scene.add(band); let edgeKey = '';
+  const highlight = (dt: number) => {
+    const p = ui.pick; SEL.t.value += (0.75 - SEL.t.value) * Math.min(1, dt * 2.5); SEL.id.value = p && 'street' in p ? p.street + 1 : 0; const b = p && 'b' in p ? p.b : -1, bin = p && 'bin' in p ? p.bin : -1; wash.visible = b >= 0 || bin >= 0; band.visible = b >= 0;
+    if (b >= 0) wash.geometry = mains[b].geometry; else if (bin >= 0) wash.geometry = binMesh[bin].geometry;
+    if (b >= 0 && edgeKey !== b + keys[b]) { edgeKey = b + keys[b]; const v: number[] = [], a: number[] = [], P = map.buildings[b].p, n = P.length, top = Math.max(0.3, occ.height[b + 1]);
+      const out = P.map((q, i) => { const o = P[(i + n - 1) % n], e = P[(i + 1) % n], l1 = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, l2 = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1, nx = (q[1] - o[1]) / l1 + (e[1] - q[1]) / l2, nz = -(q[0] - o[0]) / l1 - (e[0] - q[0]) / l2, l = Math.hypot(nx, nz) || 1; return [nx / l, nz / l]; });
+      const quad = (p: number[][], k: number[]) => { for (const i of [0, 1, 2, 0, 2, 3]) { v.push(...p[i]); a.push(k[i]); } };
+      P.forEach((q, i) => { const j = (i + 1) % n, e = P[j], [ax, az] = out[i], [bx, bz] = out[j], w = 1.5, s = 0.2; quad([[q[0], 0.06, q[1]], [e[0], 0.06, e[1]], [e[0] + bx * w, 0.06, e[1] + bz * w], [q[0] + ax * w, 0.06, q[1] + az * w]], [0.95, 0.95, 0, 0]); const A = [q[0] + ax * s, q[1] + az * s], B = [e[0] + bx * s, e[1] + bz * s]; quad([[A[0], top + 0.55, A[1]], [B[0], top + 0.55, B[1]], [B[0], top - 0.5, B[1]], [A[0], top - 0.5, A[1]]], [0.95, 0.95, 0.2, 0.2]); });
+      band.geometry.dispose(); band.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3)).setAttribute('a', new THREE.Float32BufferAttribute(a, 1)); }
+  };
+  const select = (p: Pick) => { if (JSON.stringify(p) !== JSON.stringify(ui.pick)) SEL.t.value = 1.6; ui.select(p); };
   const setSpeed = (n: number) => { if (n) last = n; speed = n; ui.update(speed, hour, ctl.walking); };
   const go = (n: Partial<Note>) => {
     if (n.b !== undefined) { ctl.flyTo(...sim.pos[n.b]); select({ b: n.b }); } else if (n.bin !== undefined) { ctl.flyTo(map.bins[n.bin].x, map.bins[n.bin].z, 45); select({ bin: n.bin }); }
@@ -102,7 +115,7 @@ async function main() {
   const edge = () => HALF - Math.max(Math.abs(cam.position.x), Math.abs(cam.position.z));
 
   let acc = 0, slow = 0, slowest = 0, time = 0, frame = 0; const focus = new THREE.Vector3(), m4 = new THREE.Matrix4(), col = new THREE.Color(), clock = new THREE.Timer(); clock.connect(document);
-  ground.update(sim); litter.update(sim);
+  ground.update(sim); litter.update(sim); U.uTags.value = sim.tagAvg();
   const step = (dt: number) => {
     time += dt; frame++; U.uTime.value = time; acc += dt * SPEED[speed]; while (acc >= 1) { acc--; sim.tickDay(); }
     if (!hold && speed) { hour += (dt * 24) / DAY_LENGTH; if (hour > 21.5 || hour < 5.5) hour += (dt * 24 * 1.5) / DAY_LENGTH; hour %= 24; } // nights pass quicker
@@ -110,7 +123,7 @@ async function main() {
     const d = sim.date, doy = (d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5; let r = 130;
     if (ctl.walking) focus.copy(cam.position); else { focus.copy(ctl.map.target); r = Math.min(620, Math.max(130, cam.position.distanceTo(focus) * 1.05)); } r = Math.round(r / 40) * 40;
     sky.update(hour, doy, focus, r, cam.position);
-    if (speed) { traffic.update(dt, sim, ctl.walking ? cam.position : null); people.update(dt, time, sky.night, cam.position); }
+    if (speed) { traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position); people.update(dt, time, sky.night, cam.position); }
     slow += dt; if (slow > 0.25) {
       slow = 0; ui.update(speed, hour, ctl.walking); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
       for (const t of parked.children as THREE.InstancedMesh[]) if (t.userData.lod) { const near = t.boundingSphere!.center.distanceTo(cam.position) < 95; t.visible = near === (t.userData.lod === 'near'); }
@@ -119,7 +132,7 @@ async function main() {
       if (ctl.walking) ui.setHint(edge() < 14 ? 'Edge of your district' : streetName(), 'WASD walk, Shift run, click to inspect, F to act, Tab to go up'); else ui.setHint('', 'Drag to move, right-drag to turn, scroll to zoom, click anything to inspect');
       pins.visible = !ctl.walking; const s = Math.min(3.2, Math.max(0.7, cam.position.distanceTo(ctl.map.target) / 130)); sim.s.bins.forEach((b, i) => { pins.setMatrixAt(i, m4.makeScale(s, s, s).setPosition(map.bins[i].x, 4 + s * 2, map.bins[i].z)); pins.setColorAt(i, col.set(b.works > 0 ? '#5b8fc0' : b.fill > 1 ? '#c0392b' : b.fill > 0.7 ? '#d9992b' : '#4b9a68')); }); pins.instanceMatrix.needsUpdate = true; pins.instanceColor!.needsUpdate = true; pins.computeBoundingSphere();
     }
-    slowest += dt; if (slowest > 1.2) { slowest = 0; ground.update(sim); litter.update(sim); }
+    highlight(dt); slowest += dt; if (slowest > 1.2) { slowest = 0; U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); }
     renderer.shadowMap.autoUpdate = false; if (frame % (ctl.walking ? 2 : 4) === 0 || frame < 4) renderer.shadowMap.needsUpdate = true;
     renderer.render(scene, cam);
   };
@@ -130,6 +143,6 @@ async function main() {
   renderer.setAnimationLoop((t) => { clock.update(t); const dt = clock.getDelta(); pace(dt); step(Math.min(0.05, dt)); });
 
   // Handy from the browser console, and used by the screenshot tool.
-  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, ground, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip: (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); ground.update(sim); litter.update(sim); } } });
+  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip: (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); } } });
 }
 main().catch((e) => { console.error(e); $('loadmsg').textContent = 'Could not start: ' + (e instanceof Error ? e.message : e); });

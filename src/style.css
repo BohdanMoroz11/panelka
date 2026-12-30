@@ -1,5 +1,6 @@
 :root { --paper: #f3ecdd; --paper2: #e8dfcb; --ink: #22302b; --dim: #6a7269; --green: #2f5d4a; --red: #b0412d; --ochre: #c98a2b; --line: #cfc4aa; }
 * { box-sizing: border-box; }
+canvas { background: #000; } /* leaf edges leave partial alpha behind; the page must not shine through */
 html, body { margin: 0; height: 100%; overflow: hidden; background: #cfd9dd; color: var(--ink); font: 14px/1.4 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
 #view, #view canvas { position: fixed; inset: 0; display: block; }
 #ui { position: fixed; inset: 0; pointer-events: none; }

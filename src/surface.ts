@@ -26,6 +26,8 @@ export class Surface {
       }
     });
     map.foot.forEach((f, k) => { this.angle[nr + k] = long(f.p); if (!f.x) for (let i = 0; i + 1 < f.p.length; i++) seg(f.p[i], f.p[i + 1], f.w / 2, (q, d) => { if (walkRank[q] < 3 && d < 0.4 || !this.walkId[q]) { walkRank[q] = Math.max(walkRank[q], 2); this.walkId[q] = nr + k + 1; } if (d < this.walk[q]) this.walk[q] = d; }); });
+    // Access paths share a few ids by material, wear and direction.
+    map.paths.forEach((f, k) => { const l = long(f.p), a = Math.floor((((l % Math.PI) + Math.PI) % Math.PI) / (Math.PI / 8)) % 8, id = this.aprons + 401 + (f.s === 'dirt' ? 0 : f.s === 'concrete' ? 1 : 2) * 24 + (k % 3) * 8 + a; this.angle[id - 1] = (a + 0.5) * (Math.PI / 8); for (let i = 0; i + 1 < f.p.length; i++) seg(f.p[i], f.p[i + 1], f.w / 2, (q, d) => { if (!this.walkId[q] || (walkRank[q] < 1 && d < 0.4)) { walkRank[q] = Math.max(walkRank[q], 1); this.walkId[q] = id; } if (d < this.walk[q]) this.walk[q] = d; }); });
     map.buildings.forEach((b, k) => { if (b.k === 'site' || b.yard) return; const id = this.aprons + 1 + (k % 400), half = b.k === 'garage' ? 0.5 : 1.15; this.angle[id - 1] = Math.atan2(b.p[1][1] - b.p[0][1], b.p[1][0] - b.p[0][0]); b.p.forEach((q, i) => seg(q, b.p[(i + 1) % b.p.length], half, (c, d) => { if (!this.walkId[c] || (walkRank[c] < 1 && d < 0.4)) { walkRank[c] = Math.max(1, walkRank[c]); this.walkId[c] = id; } if (d < this.walk[c]) this.walk[c] = d; })); });
     for (const t of map.tram) for (let i = 0; i + 1 < t.p.length; i++) seg(t.p[i], t.p[i + 1], 1.45, (q, d) => { if (d < this.tram[q]) this.tram[q] = d; });
     for (const t of map.rail) for (let i = 0; i + 1 < t.p.length; i++) seg(t.p[i], t.p[i + 1], 2.2, (q, d) => { if (d < this.tram[q]) this.tram[q] = d; });
@@ -56,6 +58,8 @@ export class Surface {
   near(f: Float32Array, x: number, z: number) { const i = this.idx(x, z); return i < 0 ? FAR : f[i]; }
   /** Which street entry is underfoot: [index, is it the carriageway] or null. */
   streetAt(x: number, z: number): [number, boolean] | null { const i = this.idx(x, z); if (i < 0) return null; if (this.road[i] < 0 && this.roadId[i]) return [this.roadId[i] - 1, true]; return this.walk[i] < 0 && this.walkId[i] && this.walkId[i] <= this.aprons ? [this.walkId[i] - 1, false] : null; }
+  /** On an access path to a door, gate or shop. */
+  isPath(x: number, z: number) { const i = this.idx(x, z); return i >= 0 && this.walk[i] < 0.2 && this.walkId[i] > this.aprons + 400; }
   /** Direction toward the closest carriageway, as an angle in the ground plane, or null. */
   toRoad(x: number, z: number, max = 5): number | null { let b = max, a: number | null = null; for (let r = 0.75; r <= max && a === null; r += 0.75) for (let k = 0; k < 16; k++) { const t = k * 0.3927, d = this.near(this.road, x + Math.cos(t) * r, z + Math.sin(t) * r); if (d < 0 && d < b) { b = d; a = t; } } return a; }
 }
