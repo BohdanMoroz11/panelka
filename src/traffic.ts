@@ -3,7 +3,9 @@ import * as THREE from 'three';
 import { h, pick, clamp } from './rng.ts';
 import { HALF, type CityMap, type P } from './map.ts';
 import { tramCar } from './models.ts';
-import { CAR_TYPES, carColor, carGeometry, carType, garbageTruck } from './vehicles.ts';
+import { CAR_TYPES, carColor, carGeometry, carSize, carType, garbageTruck, vehicleMaterial } from './vehicles.ts';
+import { contactShadows } from './levels.ts';
+import { KERB } from './surface.ts';
 import type { Sim } from './sim.ts';
 
 interface Link { to: number; w: number; c: number; ow: boolean }
@@ -42,7 +44,7 @@ type Mode = 'car' | 'tram' | 'truck';
 class Vehicle {
   mode: Mode; g: Graph; len: number; vmax: number;
   nodes: number[] = []; pts: { x: number; z: number; d: number }[] = []; plan: number[] = [];
-  s = 0; v = 0; wait = 0; stuck = 0; x = 0; z = 0; dx = 1; dz = 0; site = -1; alive = false; color = 0; model = 0; salt: number; turn = 0;
+  s = 0; v = 0; wait = 0; stuck = 0; x = 0; z = 0; dx = 1; dz = 0; site = -1; alive = false; color = 0; model = 0; salt: number; turn = 0; odo = 0; steer = 0;
   constructor(mode: Mode, g: Graph, len: number, vmax: number, salt: number) { this.mode = mode; this.g = g; this.len = len; this.vmax = vmax; this.salt = salt; }
   start(n: number) { this.nodes = [n]; this.pts = []; this.plan = []; this.s = this.len; this.v = this.vmax * 0.6; this.stuck = 0; this.alive = this.extend(); if (this.alive) { while (this.pts.at(-1)!.d < this.len + 25 && this.extend()); this.place(); } }
   extend(): boolean {
@@ -71,11 +73,11 @@ class Vehicle {
 
 export class Traffic {
   root = new THREE.Group(); cars: Vehicle[] = []; gaveUp = 0; road: Graph; rails: Graph;
-  private carMesh: THREE.InstancedMesh[]; private tramMesh: THREE.InstancedMesh[]; private truckMesh: THREE.InstancedMesh; private siteNode: number[]; private seed = 1;
+  private carMesh: THREE.InstancedMesh[]; private tramMesh: THREE.InstancedMesh[]; private truckMesh: THREE.InstancedMesh; private under: THREE.InstancedMesh; private siteNode: number[]; private seed = 1;
   constructor(map: CityMap, sim: Sim, mat: THREE.Material) {
     this.road = Graph.build(map.roads.filter((r) => !r.depot)); this.rails = Graph.build(map.tram, true);
-    const im = (g: THREE.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, mat, n); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.count = 0; this.root.add(m); return m; };
-    this.carMesh = Array.from({ length: CAR_TYPES }, (_, t) => im(carGeometry(t), 100)); this.tramMesh = [1, 0, -1].map((c) => im(tramCar(c), 8)); this.truckMesh = im(garbageTruck(), 8);
+    const wheels = vehicleMaterial(), im = (g: THREE.BufferGeometry, n: number) => { const own = !!g.getAttribute('aHub'), m = new THREE.InstancedMesh(g, own ? wheels : mat, n); if (own) { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aDrive', a); } m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.count = 0; this.root.add(m); return m; };
+    this.carMesh = Array.from({ length: CAR_TYPES }, (_, t) => im(carGeometry(t), 100)); this.tramMesh = [1, 0, -1].map((c) => im(tramCar(c), 8)); this.truckMesh = im(garbageTruck(), 8); this.under = contactShadows(140); this.under.count = 0; this.root.add(this.under);
     this.siteNode = sim.binDefs.map((b) => this.road.nearest(b.x, b.z));
     const inner = [...this.road.pos.keys()].filter((n) => { const [x, z] = this.road.pos.get(n)!; return Math.abs(x) < 490 && Math.abs(z) < 490 && (this.road.out.get(n) ?? []).some((l) => l.c >= 2); });
     for (let i = 0; i < 95; i++) { const v = new Vehicle('car', this.road, 4.2, 7 + h(i, 1) * 5, i * 7 + 1); v.model = i % 9 === 0 ? 6 : carType(h(i, 2)); v.color = i; v.start(pick(inner, h(i, 3))); this.cars.push(v); }
@@ -103,24 +105,26 @@ export class Traffic {
       for (const o of live) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 40) { const [tx, tz] = o.at(o.s - o.len); if (o.dx * c.dx + o.dz * c.dz > -0.4) { block(tx, tz, 1.5, 11); block(o.x, o.z, 1.5, 11); } }
       if (player) block(player.x, player.z, 1.4, 9);
       c.v += clamp(want - c.v, -9 * dt, 2.6 * dt); if (c.v < 0.15 && c.wait <= 0) c.stuck += dt; else if (c.v > 1.5) c.stuck = Math.max(0, c.stuck - dt * 2);
-      c.s += Math.max(0, c.v) * dt;
+      c.s += Math.max(0, c.v) * dt; c.odo = (c.odo + Math.max(0, c.v) * dt) % 5000;
       while (c.pts.at(-1)!.d < c.s + 8) if (!c.extend()) { if (c.pts.at(-1)!.d <= c.s + 0.5) c.alive = false; break; }
       while (c.pts.length > 4 && c.pts[2].d < c.s - c.len - 4) c.pts.shift();
       // Nobody drives through anybody. A jam that will not clear dissolves once you are not looking.
       if (c.stuck > (eye && Math.hypot(eye.x - c.x, eye.z - c.z) < 130 ? 40 : 12) && c.mode !== 'tram') { c.alive = false; this.gaveUp++; }
-      if (c.alive) c.place();
+      if (c.alive) { c.place(); const [ex, ez] = c.at(c.s + 1.8), [nx, nz] = c.at(c.s), l = Math.hypot(ex - nx, ez - nz) || 1, t = clamp(Math.asin(clamp((((ex - nx) * c.dz - (ez - nz) * c.dx) / l), -1, 1)), -0.5, 0.5); c.steer += (t - c.steer) * Math.min(1, dt * 6); }
     }
     this.draw();
   }
   private draw() {
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), n = new Array<number>(CAR_TYPES).fill(0); let tr = 0, tk = 0;
-    const put = (im: THREE.InstancedMesh, i: number, x: number, z: number, dx: number, dz: number) => im.setMatrixAt(i, m.compose(p.set(x, 0, z), q.setFromAxisAngle(up, Math.atan2(-dz, dx)), one));
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3(), n = new Array<number>(CAR_TYPES).fill(0); let tr = 0, tk = 0, ub = 0; const wide = new THREE.Vector3();
+    const put = (im: THREE.InstancedMesh, i: number, x: number, z: number, dx: number, dz: number) => im.setMatrixAt(i, m.compose(p.set(x, -KERB, z), q.setFromAxisAngle(up, Math.atan2(-dz, dx)), one));
+    const drive = (im: THREE.InstancedMesh, i: number, c: Vehicle, l: number, w: number) => { (im.geometry.getAttribute('aDrive') as THREE.InstancedBufferAttribute).setXY(i, c.odo, c.steer); this.under.setMatrixAt(ub++, m.compose(p.set(c.x, -KERB + 0.02, c.z), q.setFromAxisAngle(up, Math.atan2(-c.dz, c.dx)), wide.set(l + 0.7, 1, w + 0.7))); };
     for (const c of this.cars) {
       if (!c.alive || Math.max(Math.abs(c.x), Math.abs(c.z)) > HALF - 3) continue;
-      if (c.mode === 'car') { const i = n[c.model]++; put(this.carMesh[c.model], i, c.x, c.z, c.dx, c.dz); this.carMesh[c.model].setColorAt(i, new THREE.Color(carColor(c.model, h(c.color, 33)))); }
-      else if (c.mode === 'truck') put(this.truckMesh, tk++, c.x, c.z, c.dx, c.dz);
+      if (c.mode === 'car') { const i = n[c.model]++; put(this.carMesh[c.model], i, c.x, c.z, c.dx, c.dz); drive(this.carMesh[c.model], i, c, ...carSize(c.model)); this.carMesh[c.model].setColorAt(i, new THREE.Color(carColor(c.model, h(c.color, 33)))); }
+      else if (c.mode === 'truck') { put(this.truckMesh, tk, c.x, c.z, c.dx, c.dz); drive(this.truckMesh, tk++, c, 7.6, 2.4); }
       else { for (let k = 0; k < 3; k++) { const [fx, fz] = c.at(c.s - k * 7.1), [bx, bz] = c.at(c.s - k * 7.1 - 6.6), l = Math.hypot(fx - bx, fz - bz) || 1; put(this.tramMesh[k], tr, (fx + bx) / 2, (fz + bz) / 2, (fx - bx) / l, (fz - bz) / l); } tr++; }
     }
+    this.under.count = ub; this.under.instanceMatrix.needsUpdate = true; for (const c of [...this.carMesh, this.truckMesh]) c.geometry.getAttribute('aDrive').needsUpdate = true;
     this.carMesh.forEach((c, i) => { c.count = n[i]; c.instanceMatrix.needsUpdate = true; if (c.instanceColor) c.instanceColor.needsUpdate = true; });
     this.tramMesh.forEach((t) => { t.count = tr; t.instanceMatrix.needsUpdate = true; }); this.truckMesh.count = tk; this.truckMesh.instanceMatrix.needsUpdate = true;
   }

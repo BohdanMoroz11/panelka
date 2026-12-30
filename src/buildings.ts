@@ -314,7 +314,7 @@ export function buildBuilding(def: BuildingDef, b: BState, occ: Occupancy, self:
     }
     tiled(top, 0.55, ruin ? rgb('#6f4a3a') : mix(TILE, rgb('#7a5a48'), grime * 0.6));
     if (ruin && !b.clean) { // ivy, weeds, a hole in the roof
-      const e = door, g = (u: number, w: number, y1: number) => main.fbox(e.f, u, u + w, 0, y1, 0, 0.25, rgb('#4a6b32'), M.leaves);
+      const e = door, g = (u: number, w: number, y1: number) => { const seed = Math.round(u * 40); for (let y = 0.25, i = 0; y < y1; y += 0.42, i++) { const n = 1 - 0.6 * (y / y1), [x, , z] = e.f.at(u + w / 2 + (h(seed, i) - 0.5) * w * n, 0, 0.06); foliage(main, x, y, z, 0.3 + w * 0.22 * n, 0.42, 1, seed + i, 6); } };
       for (let k = 0; k < 5; k++) g(r(6, k) * Math.max(0.5, e.l - 1.5), 0.6 + r(7, k) * 1.2, 0.8 + r(8, k) * top * 0.8);
       const c = centroid(p); main.box(c[0], top + 0.35, c[1], 1.8, 0.9, 1.5, rgb('#15130f'), 0, r(9) * 3);
       if (e.l > 3) sign(detail, e.f, cells[r(10) < 0.6 ? 'forsale' : 'danger'][0], e.l / 2, 1.5, 1.7, 0.3);

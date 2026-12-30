@@ -3,11 +3,13 @@ import * as THREE from 'three';
 import { area, HALF, type CityMap, type P } from './map.ts';
 import { NOISE, U } from './material.ts';
 import { G, type Sim } from './sim.ts';
-import { SN, type Surface } from './surface.ts';
+import { KERB, SN, type Surface } from './surface.ts';
+import { terrain } from './levels.ts';
 import { h } from './rng.ts';
 
 export interface Kind { road: boolean; walk: boolean; grass: boolean; hard: boolean }
-export interface Ground { mesh: THREE.Mesh; marks: THREE.Mesh; update(sim: Sim): void; kind(x: number, z: number): Kind }
+export interface Zebra { x: number; z: number; tx: number; tz: number; w: number }
+export interface Ground { /** Invisible plane for clicks. */ mesh: THREE.Mesh; root: THREE.Group; marks: THREE.Mesh; zebras: Zebra[]; /** Height underfoot. */ y(x: number, z: number): number; update(sim: Sim): void; kind(x: number, z: number): Kind }
 const ROADMAT = { asphalt: 0, sett: 1, concrete: 2, dirt: 3, tiles: 4 };
 
 export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = []): Ground {
@@ -39,10 +41,11 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = [
 
   const mat = new THREE.MeshLambertMaterial();
   mat.onBeforeCompile = (s) => {
+    exactShadows(s);
     Object.assign(s.uniforms, U, uni);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=(modelMatrix*vec4(position,1.)).xz;');
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLv; varying float vLv,vDn; varying vec2 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=position.xz; vLv=aLv; vDn=-position.y;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vP; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight,uSel,uSelT;
+varying vec2 vP; varying float vLv,vDn; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight,uSel,uSelT;
 ${NOISE}
 vec4 row(float id,float r){return texelFetch(tS,ivec2(int(mod(id,64.)),int(floor(id/64.))+int(r)),0);}
 vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c+p.y*s,-p.x*s+p.y*c);}
@@ -63,7 +66,7 @@ float cracks(vec2 p,float k,float far){ float r=0.; vec2 wob=vec2(vn(p*.9)*.7+vn
   return r*far; }`)
       .replace('#include <color_fragment>', `
 vec2 q=vP/${(HALF * 2).toFixed(1)}+.5; vec2 oq=abs(vP)-${HALF.toFixed(1)}; float out1=max(oq.x,oq.y); float in1=step(out1,0.), hit=0.;
-vec3 a=texture2D(tA,q).rgb*in1; vec4 D=(texture2D(tD,q)-.5)*6.+(1.-in1)*9.; vec4 I=min(D.r,D.g)<1.?own(q):vec4(0.);
+vec3 a=texture2D(tA,q).rgb*in1; vec4 D=(texture2D(tD,q)-.5)*6.+(1.-in1)*9.; if(vLv<-.5) D.rba-=max(0.,min(D.r,min(D.b,D.a))+.07); vec4 I=min(D.r,D.g)<1.?own(q):vec4(0.);
 float rid=I.r+I.g*256., wid=I.b+I.a*256.; vec4 rs=row(rid,0.), ws=row(wid,0.), rf=row(rid,32.), wf=row(wid,32.);
 vec3 cel=texture2D(tC,q).rgb; float litter=cel.r, green=cel.g;
 float dist=length(vP-cameraPosition.xz)+cameraPosition.y, far=1.-smoothstep(35.,150.,dist), mid=1.-smoothstep(120.,420.,dist);
@@ -93,8 +96,8 @@ if(D.g<1.&&D.r>-.4){ float k=ws.g, bad=1.-k; float mt=floor(ws.b*8.+.5); vec2 p=
   else if(mt<2.5) w=mix(w,dirtC,broken*smoothstep(.62,.95,bad)*.9);
   float ed=mt>2.5&&mt<3.5?ds+(n2-.5)*.7:ds+(n2-.5)*.35*smoothstep(.55,.95,bad); c=mix(c,w,inside(ed)); }
 // --- carriageway ---
-float road=inside(D.r);
-if(road>0.){ float k=rs.r, bad=1.-k, flags=floor(rs.a*255.+.5), wk=step(7.5,flags), mt=flags-8.*wk; vec2 p=rot(vP,rf.r*3.14159); vec3 r;
+float road=inside(D.r); float fl=floor(rs.a*255.+.5), dep=step(15.5,fl); fl-=16.*dep;
+if(road>0.){ float k=rs.r, bad=1.-k, flags=fl, wk=step(7.5,flags), mt=flags-8.*wk; vec2 p=rot(vP,rf.r*3.14159); vec3 r;
   if(mt>.5&&mt<1.5){ vec2 b=vec2(p.y/.2,p.x/.13); b.x+=mod(floor(b.y),2.)*.5; float hs=h21(floor(b)); vec2 f=abs(fract(b)-.5); r=vec3(.185,.18,.175)*(.68+.6*mix(.5,hs,far))*(1.-.55*far*smoothstep(.34,.48,max(f.x,f.y))); r*=1.-.25*bad*smoothstep(.5,.7,fbm(p*.35)); r=mix(r,vec3(.1)*(.9+.2*n3),smoothstep(.7-bad*.16,.72-bad*.16,fbm(vP*.17+77.))*step(.3,bad)); }
   else if(mt>1.5&&mt<2.5){ r=vec3(.235,.23,.215)*(.8+.3*h21(floor(p/vec2(3.,2.))))*(1.-.6*joint(p,vec2(3.,2.),.02,mid)); r=mix(r,vec3(.07),cracks(p,bad,mid)*.7); }
   else if(mt>2.5&&mt<3.5){ r=dirtC*1.05; r=mix(r,vec3(.22,.21,.195),step(.6,vn(vP*11.))*far*.8); r=mix(r,grass,smoothstep(.55,.7,n2)*smoothstep(.35,.0,abs(D.r+1.3))*.8); }
@@ -117,8 +120,12 @@ if(road>0.){ float k=rs.r, bad=1.-k, flags=floor(rs.a*255.+.5), wk=step(7.5,flag
   if(wk>.5){ r=mix(vec3(.15,.135,.115),vec3(.09,.085,.08),step(.5,fract(p.y*4.))*far)*(.75+.5*n2); r=mix(r,vec3(.035),smoothstep(.5,.52,vn(p*.09+rf.g*9.))); }
   c=mix(c,r,road); }
 // granite kerb: a pale line between road and pavement
-float kerb=inside(abs(D.r-.08)-.085)*step(D.g,.05); vec3 kc=vec3(.36,.355,.34)*(.8+.3*h21(floor(rot(vP,rf.r*3.14159).xx)))*(1.-.35*(1.-rs.r)*n2); c=mix(c,kc,kerb*mix(.6,1.,far));
-c*=1.-.35*far*step(D.g,0.)*smoothstep(-.14,0.,D.r)*step(D.r,0.); // gutter shadow
+float lo=min(D.r,min(D.b,D.a)), own1=step(D.r,lo+.001), earth=own1*step(2.5,mod(fl,8.))*step(mod(fl,8.),3.5), wall=1.-step(.5,abs(vLv));
+float stone=floor(rot(vP,rf.r*3.14159).x), sh=h21(vec2(stone,rid)); vec3 kc=vec3(.36,.355,.34)*(.78+.32*sh)*(1.-.35*(1.-rs.r)*n2); kc*=1.-.35*far*(1.-smoothstep(.0,.025,.5-abs(fract(rot(vP,rf.r*3.14159).x)-.5)));
+kc=mix(kc,dirtC*.95,own1*step(h21(vec2(stone,rid+7.)),(1.-rs.r)*.16)*mid); // stones that went missing
+float kerb=step(.5,vLv)*inside(abs(lo-.06)-.1)*(1.-earth)*(1.-dep*own1);
+c=mix(c,kc,kerb*mix(.7,1.,far)); if(wall>.5) c=mix(kc*.78,dirtC*.85,earth)*(1.-.4*smoothstep(.02,.13,vDn));
+c*=1.-.42*step(vLv,-.5)*far*smoothstep(-.22,.0,lo); // dirt and shade in the gutter
 vec3 bed=vec3(.185,.17,.155)*(.6+.75*h21(floor(vP*11.))*far+.35*(1.-far)); bed=mix(bed,grass,smoothstep(.55,.65,n1)*.5); c=mix(c,mix(bed,vec3(.19,.188,.18)*(.85+.25*n2)*(1.-.5*joint(vP,vec2(1.5),.02,far)),max(road,inside(D.g))),inside(D.b));
 // filth where garbage is not collected
 c=mix(c,c*vec3(.55,.49,.41),smoothstep(.35,1.,litter)*smoothstep(.35,.75,fbm(vP*.28+13.)+litter*.25)*max(inside(D.g),road)*.75);
@@ -129,16 +136,16 @@ float o=smoothstep(-2.,3.,out1); vec3 paper=vec3(.55,.535,.49)*(.98+.04*n1); c=m
 vec3 lamp=texture2D(uLamps,q).rgb*in1; totalEmissiveRadiance+=c*lamp*vec3(1.,.66,.32)*uNight*3.4;
 diffuseColor.rgb=c;`);
   };
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2), mat); mesh.receiveShadow = true; mesh.renderOrder = 1; // last of the solid things, so hidden ground costs nothing
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(7000, 7000).rotateX(-Math.PI / 2)); mesh.visible = false;
 
-  const areas = A.getImageData(0, 0, 2048, 2048).data;
+  const zebras: Zebra[] = [], areas = A.getImageData(0, 0, 2048, 2048).data;
   return {
-    mesh, marks: makeMarks(map, sf, tSt),
+    mesh, root: terrain(map, sf, mat), zebras, marks: makeMarks(map, sf, tSt, zebras), y: (x, z) => sf.y(x, z),
     update(sim) {
       const { litter, green, streets } = sim.s;
       for (let i = 0; i < G * G; i++) { cell[i * 4] = litter[i] * 255; cell[i * 4 + 1] = green[i] * 255; cell[i * 4 + 3] = 255; } tCell.needsUpdate = true;
       const put = (id: number, c: number, w: number, m: number, f: number) => { st[id * 4] = c * 255; st[id * 4 + 1] = w * 255; st[id * 4 + 2] = m * 32; st[id * 4 + 3] = f; };
-      streets.forEach((s, i) => put(i + 1, s.c, s.w, s.m, ROADMAT[map.roads[i]?.s ?? 'asphalt'] + (s.t > 0 ? 8 : 0)));
+      streets.forEach((s, i) => put(i + 1, s.c, s.w, s.m, ROADMAT[map.roads[i]?.s ?? 'asphalt'] + (s.t > 0 ? 8 : 0) + (map.roads[i]?.depot ? 16 : 0)));
       for (let k = 0; k < 400; k++) { const id = sf.aprons + 1 + k, b = sim.s.b[k]; if (b && id < 2048) put(id, 0, b.works === 'done' ? 0.95 : b.cond * 0.8 + 0.1, [0, 4, 2, 0, 1][Math.floor(h(k, 92) * 5)], 0); }
       for (let k = 0; k < 72; k++) put(sf.aprons + 401 + k, 0, 0.35 + (Math.floor(k / 8) % 3) * 0.2, [3, 4, 0][Math.floor(k / 24)], 0);
       tSt.needsUpdate = true;
@@ -147,13 +154,18 @@ diffuseColor.rgb=c;`);
   };
 }
 
+/** The ground casts no shadow itself, so it needs none of the safety offsets that would tear shadows away from tyres and feet. */
+function exactShadows(s: { vertexShader: string; fragmentShader: string }) {
+  s.vertexShader = s.vertexShader.replace('#include <shadowmap_vertex>', THREE.ShaderChunk.shadowmap_vertex.replace(/directionalLightShadows\[ i \]\.shadowNormalBias/g, '0.'));
+  s.fragmentShader = s.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(/directionalLightShadow\.shadowBias/g, '0.'));
+}
 /** Painted lines and rails. Each strip keeps at least a pixel of width and fades instead, so nothing flickers from afar. */
-function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): THREE.Mesh {
+function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture, out: Zebra[]): THREE.Mesh {
   const pos: number[] = [], off: number[] = [], col: number[] = [], inf: number[] = [], idx: number[] = [];
   const strip = (x0: number, z0: number, x1: number, z1: number, w: number, y: number, rail: number, id: number) => {
     if (Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > HALF) return;
     const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = (-(z1 - z0) / l) * w / 2, nz = ((x1 - x0) / l) * w / 2, b = pos.length / 3;
-    for (const [x, z, s] of [[x0, z0, 1], [x1, z1, 1], [x1, z1, -1], [x0, z0, -1]]) { pos.push(x, y, z); off.push(nx * s, nz * s); col.push(rail); inf.push(id, w); }
+    for (const [x, z, s] of [[x0, z0, 1], [x1, z1, 1], [x1, z1, -1], [x0, z0, -1]]) { pos.push(x, y - KERB, z); off.push(nx * s, nz * s); col.push(rail); inf.push(id, w); }
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
   map.roads.forEach((r, ri) => {
@@ -177,7 +189,7 @@ function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): THREE.Mesh {
   for (const [x, z] of map.crossings) {
     let best: { tx: number; tz: number; w: number; x: number; z: number; id: number } | null = null, bd = 4;
     map.roads.forEach((r, ri) => { if (r.c < 2) return; for (let i = 0; i + 1 < r.p.length; i++) { const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1], dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, u = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l / l)), d = Math.hypot(ax + dx * u - x, az + dz * u - z); if (d < bd) { bd = d; best = { tx: dx / l, tz: dz / l, w: r.w, x: ax + dx * u, z: az + dz * u, id: ri + 1 }; } } });
-    const b = best as { tx: number; tz: number; w: number; x: number; z: number; id: number } | null; if (!b || zebras.some((q) => Math.hypot(q[0] - b.x, q[1] - b.z) < 3)) continue; zebras.push([b.x, b.z]);
+    const b = best as { tx: number; tz: number; w: number; x: number; z: number; id: number } | null; if (!b || zebras.some((q) => Math.hypot(q[0] - b.x, q[1] - b.z) < 3)) continue; zebras.push([b.x, b.z]); out.push(b);
     for (let o = -b.w / 2 + 0.45; o < b.w / 2 - 0.2; o += 1) { const cx = b.x - b.tz * o, cz = b.z + b.tx * o; strip(cx - b.tx * 1.6, cz - b.tz * 1.6, cx + b.tx * 1.6, cz + b.tz * 1.6, 0.5, 0.014, 0, b.id); }
   }
   for (const b of sf.bays) for (const s of [-1.25, 1.25]) strip(b.x - b.tz * s - b.tx * 2.4, b.z + b.tx * s - b.tz * 2.4, b.x - b.tz * s + b.tx * 2.4, b.z + b.tx * s + b.tz * 2.4, 0.1, 0.012, 0, 0);
@@ -185,7 +197,7 @@ function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): THREE.Mesh {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 2)); g.setAttribute('aRail', new THREE.Float32BufferAttribute(col, 1)); g.setAttribute('aInf', new THREE.Float32BufferAttribute(inf, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx);
   const m = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, U, { tS: { value: tSt }, uPx: PX });
+    exactShadows(s); Object.assign(s.uniforms, U, { tS: { value: tSt }, uPx: PX });
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aOff,aInf; attribute float aRail; uniform sampler2D tS; uniform float uPx; varying float vA,vRail,vK,vWk; varying vec2 vP;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 float px=length(transformed-cameraPosition)*uPx*1.3, wide=max(aInf.y,px); transformed.xz+=aOff*(wide/aInf.y); vA=aInf.y/wide; vRail=aRail; vP=transformed.xz;

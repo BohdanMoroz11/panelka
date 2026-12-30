@@ -8,16 +8,16 @@ import { Graph } from './traffic.ts';
 import type { Ground } from './ground.ts';
 
 const TOP = ['#2d3440', '#7a2f35', '#4a5a3f', '#1f1f24', '#8a7a5f', '#365a7a', '#b5a58a', '#c25a3a', '#5a4a6a', '#d8d4c8', '#3a6a5a'], LEG = ['#22283a', '#2b2b2b', '#4a4438', '#33425a', '#6a6050'];
-interface Ped { m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number }
+interface Ped { m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number; y: number }
 /** One look: a detailed mesh for people close by, a simple one for the rest. */
 interface Kind { near: THREE.InstancedMesh; far: THREE.InstancedMesh; a: ReturnType<typeof dress>; b: ReturnType<typeof dress>; col: Float32Array }
 const NEAR = 34, MAXNEAR = 60;
 
 export class People {
-  root = new THREE.Group(); private kinds: Kind[] = []; private peds: Ped[] = []; private g: Graph; private occ: Occupancy;
-  private birds: THREE.InstancedMesh; private flocks: { x: number; z: number; fly: number; tx: number; tz: number }[] = [];
+  root = new THREE.Group(); private kinds: Kind[] = []; private peds: Ped[] = []; private g: Graph; private occ: Occupancy; private gr: Ground;
+  private birds: THREE.InstancedMesh; private wings: THREE.InstancedMesh; private flocks: { x: number; z: number; fly: number; tx: number; tz: number }[] = [];
   constructor(map: CityMap, occ: Occupancy, gr: Ground, benches: P[]) {
-    this.occ = occ;
+    this.occ = occ; this.gr = gr;
     this.g = Graph.build([...map.foot.map((f) => ({ ...f, c: 1 })), ...map.roads.filter((r) => r.c <= 3 && !r.depot).map((r) => ({ n: r.n, p: r.p, w: r.w, c: r.c + 1 }))]);
     const { mat, depth } = figureMaterials(), DOG = PEOPLE.length, counts = [...PEOPLE.map((p) => p.n), 30];
     counts.forEach((n, m) => {
@@ -26,17 +26,22 @@ export class People {
       this.kinds.push({ near: A.im, far: B.im, a: A.d, b: B.d, col });
       const nodes = [...this.g.pos.keys()].filter((k) => { const [x, z] = this.g.pos.get(k)!; return Math.abs(x) < 495 && Math.abs(z) < 495 && (this.g.out.get(k)?.length ?? 0) > 0; });
       for (let i = 0; i < n; i++) {
-        const salt = m * 1000 + i, a = pick(nodes, h(salt, 4)), p: Ped = { m, i, a, b: a, prev: -1, t: 0, len: 0, v: (PEOPLE[m]?.v ?? 1.5) * (0.8 + h(salt, 5) * 0.45), side: h(salt, 6) < 0.5 ? -1 : 1, x: 0, z: 0, dir: 0, ph: h(salt, 7) * 6, go: 0, still: false, salt, turn: 0, out: h(salt, 8) - 0.5, tint: 0.8 + h(salt, 15) * 0.27 };
+        const salt = m * 1000 + i, a = pick(nodes, h(salt, 4)), p: Ped = { m, i, a, b: a, prev: -1, t: 0, len: 0, v: (PEOPLE[m]?.v ?? 1.5) * (0.8 + h(salt, 5) * 0.45), side: h(salt, 6) < 0.5 ? -1 : 1, x: 0, z: 0, dir: 0, ph: h(salt, 7) * 6, go: 0, still: false, salt, turn: 0, out: h(salt, 8) - 0.5, tint: 0.8 + h(salt, 15) * 0.27, y: 0 };
         const spot = m < DOG && h(salt, 9) < 0.2 ? pick(benches, h(salt, 10)) : null;
         if (spot && spot.length) { p.still = true; const sa = h(salt, 11) * 6.28, sd = 1.05 + h(salt, 12) * 0.9; p.x = spot[0] + Math.cos(sa) * sd; p.z = spot[1] + Math.sin(sa) * sd; p.dir = Math.atan2(-(spot[1] - p.z), spot[0] - p.x); if (occ.near(p.x, p.z, 0.4)) p.still = false; }
         if (!p.still) { [p.x, p.z] = this.g.pos.get(a)!; this.next(p); p.t = h(salt, 13) * p.len; const q = this.target(p); p.x = q[0]; p.z = q[1]; this.face(p); }
-        this.peds.push(p);
+        p.y = gr.y(p.x, p.z); this.peds.push(p);
       }
     });
-    const b = new Builder(), gC = rgb('#6d7480'); b.box(0, 0.07, 0, 0.22, 0.12, 0.12, gC); b.box(0.12, 0.17, 0, 0.08, 0.09, 0.07, rgb('#3f5a5a')); b.box(-0.15, 0.1, 0, 0.12, 0.04, 0.1, rgb('#4a4f58')); b.box(0, 0.13, 0, 0.12, 0.02, 0.42, rgb('#8a909a'));
-    const bm = new THREE.MeshLambertMaterial(); bm.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCol; varying vec3 vC;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvC=pow(aCol.rgb,vec3(2.2));'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vC;').replace('#include <color_fragment>', 'diffuseColor.rgb=vC;'); };
+    const b = new Builder(), w = new Builder(), G = rgb('#878e99'), N = rgb('#4a5a62'), R = rgb('#a8483a');
+    const tube = (p: [number, number, number][], c: (i: number) => [number, number, number]) => { for (let i = 0; i + 1 < p.length; i++) b.rod([p[i][0], p[i][1], 0], [p[i + 1][0], p[i + 1][1], 0], p[i][2], p[i + 1][2], c(i), 8); };
+    tube([[-0.19, 0.075, 0.012], [-0.1, 0.095, 0.034], [-0.02, 0.115, 0.062], [0.06, 0.135, 0.06], [0.105, 0.175, 0.036], [0.12, 0.215, 0.026], [0.128, 0.235, 0.032], [0.15, 0.25, 0.024], [0.168, 0.246, 0.009], [0.196, 0.238, 0.003]], (i) => (i < 1 ? rgb('#3c4048') : i < 3 ? G : i < 5 ? N : i < 7 ? rgb('#6a7280') : rgb('#3a3a3a')));
+    for (const s of [-1, 1]) { b.rod([0.07, 0.15, s * 0.042], [-0.13, 0.1, s * 0.03], 0.034, 0.008, rgb('#a4aab3'), 6); b.rod([-0.05, 0.118, s * 0.046], [-0.17, 0.092, s * 0.018], 0.022, 0.006, rgb('#454a54'), 5); b.rod([0.02, 0, s * 0.025], [0.015, 0.07, s * 0.022], 0.006, 0.008, R, 4); b.box(0.035, 0, s * 0.025, 0.045, 0.006, 0.02, R);
+      const q: [number, number, number][] = [[0.09, 0, s * 0.03], [-0.05, 0, s * 0.03], [-0.07, 0.09, s * 0.34], [0.02, 0.1, s * 0.36]], o = s > 0 ? [0, 1, 2, 3] : [3, 2, 1, 0]; w.quad(q[o[0]], q[o[1]], q[o[2]], q[o[3]], rgb('#9aa1ab')); }
+    const bm = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }); bm.onBeforeCompile = (s) => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCol; varying vec3 vC;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvC=pow(aCol.rgb,vec3(2.2));'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vC;').replace('#include <color_fragment>', 'diffuseColor.rgb=vC;'); };
     for (let i = 0; i < 4000 && this.flocks.length < 18; i++) { const x = (h(i, 61) - 0.5) * 900, z = (h(i, 62) - 0.5) * 900, k = gr.kind(x, z); if (k.walk && !k.road && !occ.near(x, z, 2)) this.flocks.push({ x, z, fly: 0, tx: x, tz: z }); }
     this.birds = new THREE.InstancedMesh(b.geometry(), bm, this.flocks.length * 14); this.birds.frustumCulled = false; this.birds.castShadow = true; this.root.add(this.birds);
+    this.wings = new THREE.InstancedMesh(w.geometry(), bm, this.birds.count); this.wings.frustumCulled = false; this.root.add(this.wings);
   }
   private next(p: Ped) {
     const ls = this.g.out.get(p.b) ?? [], f = ls.filter((l) => l.to !== p.a), c = f.length ? f : ls; if (!c.length) return;
@@ -75,9 +80,10 @@ export class People {
         if (isDog && h(p.salt, Math.floor(time / 9 + p.salt)) < 0.35) p.go *= Math.exp(-dt * 5); // a dog stops to sniff
         else p.ph += (this.stroll(p, dt, away < 60) / size) * (isDog ? DOG_STEP : STEP);
       }
+      p.y += (this.gr.y(p.x, p.z) - p.y) * (1 - Math.exp(-dt * 11)); // a step up or down the kerb
       if (asleep || Math.max(Math.abs(p.x), Math.abs(p.z)) > HALF - 1) continue;
       const k = this.kinds[p.m], near = away < NEAR && k.near.count < k.near.instanceMatrix.count, im = near ? k.near : k.far, d = near ? k.a : k.b, i = im.count++, c = p.i * 9;
-      im.setMatrixAt(i, m.compose(v.set(p.x, 0.02, p.z), q.setFromAxisAngle(up, p.dir), s.set(size, size, size))); d.walk.setXYZW(i, p.ph, p.still ? 0 : p.go, p.tint, isDog ? DOG_LEG : 0.92); d.top.setXYZ(i, k.col[c], k.col[c + 1], k.col[c + 2]); d.leg.setXYZ(i, k.col[c + 3], k.col[c + 4], k.col[c + 5]); d.hair.setXYZ(i, k.col[c + 6], k.col[c + 7], k.col[c + 8]);
+      im.setMatrixAt(i, m.compose(v.set(p.x, p.y + 0.008, p.z), q.setFromAxisAngle(up, p.dir), s.set(size, size, size))); d.walk.setXYZW(i, p.ph, p.still ? 0 : p.go, p.tint, isDog ? DOG_LEG : 0.92); d.top.setXYZ(i, k.col[c], k.col[c + 1], k.col[c + 2]); d.leg.setXYZ(i, k.col[c + 3], k.col[c + 4], k.col[c + 5]); d.hair.setXYZ(i, k.col[c + 6], k.col[c + 7], k.col[c + 8]);
     }
     for (const k of this.kinds) for (const [im, d] of [[k.near, k.a], [k.far, k.b]] as const) { im.instanceMatrix.needsUpdate = true; for (const a of [d.walk, d.top, d.leg, d.hair]) a.needsUpdate = true; }
     this.flocks.forEach((f, k) => {
@@ -86,10 +92,10 @@ export class People {
       for (let i = 0; i < 14; i++) {
         const ox = (h(k, i, 1) - 0.5) * 3.6, oz = (h(k, i, 2) - 0.5) * 3.6, hop = Math.floor(time * 0.8 + h(k, i, 3) * 9), r = h(k, i, hop) * 6.28; let x = f.x + ox + Math.cos(r) * 0.15, z = f.z + oz + Math.sin(r) * 0.15, y = 0, a = r;
         if (f.fly > 0) { x = lerp(f.x, f.tx, e) + ox * (1 + 2 * Math.sin(t * 3.14)); z = lerp(f.z, f.tz, e) + oz * (1 + 2 * Math.sin(t * 3.14)); y = Math.sin(t * 3.14) * (5 + h(k, i) * 4); a = Math.atan2(-(f.tz - f.z), f.tx - f.x); }
-        const n = night > 0.6 ? 0 : 1; this.birds.setMatrixAt(k * 14 + i, m.compose(v.set(x, y, z), q.setFromAxisAngle(up, a), s.set(n, n * (f.fly > 0 ? 1 + Math.sin(time * 40 + i) * 0.5 : 1), n)));
+        const n = night > 0.6 ? 0 : 1; this.birds.setMatrixAt(k * 14 + i, m.compose(v.set(x, y + (f.fly > 0 ? 0 : this.gr.y(x, z)), z), q.setFromAxisAngle(up, a), s.set(n, n, n))); v.y += 0.14; this.wings.setMatrixAt(k * 14 + i, m.compose(v, q, f.fly > 0 ? s.set(n, n * (0.3 + Math.sin(time * 40 + i) * 1.6), n) : s.set(0, 0, 0)));
       }
       if (f.fly > 0) { f.fly -= dt / 3; if (f.fly <= 0) { f.x = f.tx; f.z = f.tz; } }
     });
-    this.birds.instanceMatrix.needsUpdate = true;
+    this.birds.instanceMatrix.needsUpdate = this.wings.instanceMatrix.needsUpdate = true;
   }
 }

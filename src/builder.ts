@@ -36,6 +36,8 @@ export class Builder {
     this.info[i * 4] = mat; this.info[i * 4 + 1] = this.dirt * 255; this.info[i * 4 + 2] = seed * 255;
     return i;
   }
+  /** Let whatever stands on the ground reach down to it where the ground is lower. */
+  settle(y: (x: number, z: number) => number): this { const p = this.pos; for (let i = 0; i < this.n * 3; i += 3) if (p[i + 1] < 0.03 && p[i + 1] > -0.05) p[i + 1] += y(p[i], p[i + 2]); return this; }
   /** Four corners counter-clockwise as seen from outside. */
   quad(a: V3, b: V3, c: V3, d: V3, col: V3, mat = 0, uv: [number, number, number, number] = [0, 0, 1, 1], seed = 0) {
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];

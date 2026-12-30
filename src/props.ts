@@ -8,8 +8,10 @@ import { cellOf, type BinState, type Sim } from './sim.ts';
 import type { Ground } from './ground.ts';
 import type { Surface } from './surface.ts';
 import { laneOffset } from './traffic.ts';
+import { contactShadows } from './levels.ts';
+import { KERB } from './surface.ts';
 import { bush, plantMaterials, tree, TREE_KINDS, tuft } from './plants.ts';
-import { busGeometry, CAR_TYPES, carColor, carGeometry, carType } from './vehicles.ts';
+import { CAR_TYPES, busGeometry, carColor, carGeometry, carSize, carType, vehicleMaterial } from './vehicles.ts';
 
 const DARK = rgb('#33363a'), GREY = rgb('#8f9192'), WOOD = rgb('#7d5f3f');
 
@@ -130,7 +132,7 @@ export function trees(map: CityMap, occ: Occupancy, gr: Ground, sf: Surface): TH
 }
 
 /** Everything parked: marked bays, kerbsides, and the sleeping trolleybuses of the depot. Detailed models up close, simple ones far away. */
-export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface, mat: THREE.Material): THREE.Object3D {
+export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface): THREE.Object3D {
   const list: [number, number, number, number][] = [], buses: [number, number, number, number][] = [];
   const uses = new Map<number, number>(); for (const r of map.roads) if (!r.depot) r.n.forEach((n, i) => uses.set(n, (uses.get(n) ?? 0) + (i === 0 || i === r.n.length - 1 ? 1 : 2)));
   const junctions: P[] = []; for (const r of map.roads) r.n.forEach((n, i) => { if ((uses.get(n) ?? 0) > 2) junctions.push(r.p[i]); });
@@ -152,13 +154,16 @@ export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface, 
       for (const s of [-1, 1]) { if ((r.w < 5 || r.c === 1) && s !== (h(ri, 62) < 0.5 ? -1 : 1)) continue; const up = r.w < 6.5 && h(ri, s + 3) < 0.55, lane = laneOffset(r, 0), o = s * Math.max(r.w / 2 + (up || r.w < 5 ? 0.35 : -0.95), lane + 2.0); if (Math.abs(o) > r.w / 2 + 1.15) continue; for (let d = 3; d < l - 2.5; d += 5.35) { const i = ri * 1000 + k * 100 + Math.floor(d) * 2 + (s > 0 ? 1 : 0); if (h(i, 61) < one * (r.c === 3 ? 0.6 : 1)) tryAdd(ax + tx * (d + (h(i, 9) - 0.5) * 0.5) - tz * o, az + tz * d + tx * o, Math.atan2(-tz, tx) + (r.ow || s > 0 ? 0 : Math.PI) + (h(i, 8) - 0.5) * 0.05, i, ri); } } }
   });
   for (const r of map.roads) if (r.depot) for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; for (let d = 7; d < l - 6; d += 13.2) { const x = ax + tx * d, z = az + tz * d; if (h(Math.round(x), Math.round(z), 5) > 0.7 || [-6, -3, 0, 3, 6].some((u) => occ.near(x + tx * u, z + tz * u, 1.4)) || buses.some((q) => { const dx = q[0] - x, dz = q[1] - z; return Math.hypot(dx, dz) < 13 && Math.abs(-dx * tz + dz * tx) < 2.9; })) continue; buses.push([x, z, Math.atan2(-tz, tx), 1]); } }
-  const root = new THREE.Group(), m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), one = new THREE.Vector3(1, 1, 1);
-  const tiled = (geo: THREE.BufferGeometry, far: THREE.BufferGeometry | null, items: typeof list, color: ((s: number) => string) | null, hw: number, hd: number) => {
+  const root = new THREE.Group(), m4 = new THREE.Matrix4(), mat = vehicleMaterial(), under = contactShadows(list.length + buses.length), size = new THREE.Matrix4(); under.count = 0; root.add(under);
+  /** Four wheels on whatever is below each: two up on the kerb is the local custom. */
+  const seat = (x: number, z: number, r: number, ax: number, tr: number) => { const c = Math.cos(r), s = -Math.sin(r), at = (u: number, v: number) => sf.y(x + c * u - s * v, z + s * u + c * v), a = at(ax, tr), b = at(ax, -tr), d = at(-ax, tr), e = at(-ax, -tr), X = new THREE.Vector3(c, (a + b - d - e) / (4 * ax), s).normalize(), Z = new THREE.Vector3(-s, (a + d - b - e) / (4 * tr), c), Y = new THREE.Vector3().crossVectors(Z, X).normalize(); Z.crossVectors(X, Y); return m4.makeBasis(X, Y, Z).setPosition(x, (a + b + d + e) / 4, z); };
+  const tiled = (geo: THREE.BufferGeometry, far: THREE.BufferGeometry | null, items: typeof list, color: ((s: number) => string) | null, hw: number, hd: number, len: number, wid: number) => {
+    for (const [x, z, r] of items) under.setMatrixAt(under.count++, seat(x, z, r, hw * 0.67, hd * 0.95).multiply(size.makeScale(len + 0.7, 1, wid + 0.7).setPosition(0, 0.02, 0)));
     const tiles = new Map<number, typeof list>(); for (const c of items) { const k = Math.floor((c[0] + HALF) / 64) * 32 + Math.floor((c[1] + HALF) / 64); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k)!.push(c); occ.addSolid(c[0], c[1], hw, hd, c[2]); }
-    for (const mine of tiles.values()) for (const g of far ? [geo, far] : [geo]) { const im = new THREE.InstancedMesh(g, mat, mine.length); im.castShadow = im.receiveShadow = true; im.userData.lod = far ? (g === geo ? 'near' : 'far') : ''; mine.forEach(([x, z, r, s], i) => { im.setMatrixAt(i, m4.compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, r), one)); if (color) im.setColorAt(i, new THREE.Color(color(s))); }); im.computeBoundingSphere(); root.add(im); }
+    for (const mine of tiles.values()) for (const g of far ? [geo, far] : [geo]) { const im = new THREE.InstancedMesh(g, mat, mine.length); im.castShadow = im.receiveShadow = true; im.userData.lod = far ? (g === geo ? 'near' : 'far') : ''; mine.forEach(([x, z, r, s], i) => { im.setMatrixAt(i, seat(x, z, r, hw * 0.67, hd * 0.95)); if (color) im.setColorAt(i, new THREE.Color(color(s))); }); im.computeBoundingSphere(); root.add(im); }
   };
-  root.userData.list = list; for (let t = 0; t < CAR_TYPES; t++) tiled(carGeometry(t), carGeometry(t, true), list.filter((c) => carType(h(c[3], 31)) === t), (s) => carColor(t, h(s, 33)), 2, 0.8);
-  tiled(busGeometry('trolley'), busGeometry('trolley', true), buses, null, 5.8, 1.2);
+  root.userData.list = list; for (let t = 0; t < CAR_TYPES; t++) tiled(carGeometry(t), carGeometry(t, true), list.filter((c) => carType(h(c[3], 31)) === t), (s) => carColor(t, h(s, 33)), 2, 0.8, ...carSize(t));
+  tiled(busGeometry('trolley'), busGeometry('trolley', true), buses, null, 5.8, 1.2, 12, 2.5);
   return root;
 }
 
@@ -188,16 +193,17 @@ export function roadworks(map: CityMap, sim: Sim): Builder {
     const m = Math.min(l - 4, 6 + (1 - s.t / 28) * (l - 10)), p = f.at(m, 0, 0), rot = Math.atan2(-f.tz, f.tx), g = new Frame(p[0], p[2], f.tx, f.tz); // roller, moving along as the days pass
     for (const u of [-1.25, 1.25]) b.rod(g.at(u, 0.6, -0.8), g.at(u, 0.6, 0.8), 0.6, 0.6, rgb('#5a5c5e'), 16, 0, rgb('#4a4c4e')); b.box(p[0], 0.75, p[2], 2.5, 0.7, 1.15, Y, 0, rot); b.fbox(g, -0.75, 0.55, 2.35, 2.43, -0.7, 0.7, Y); for (const u of [-0.7, 0.45]) for (const d of [-0.64, 0.6]) b.fbox(g, u, u + 0.05, 1.45, 2.35, d, d + 0.05, DARK); b.fbox(g, -0.35, 0.05, 1.45, 1.95, -0.25, 0.25, DARK);
   });
+  for (let i = 1; i < b.n * 3; i += 3) b.pos[i] -= KERB; // all of it stands on the carriageway
   return b;
 }
 
 const BAG = ['#1c1c1f', '#26262b', '#2f4f8f', '#d8d8d4', '#1c1c1f', '#7a9a4a'].map(rgb);
 /** One garbage collection point in its current state. */
-export function buildBin(d: { x: number; z: number; rot: number }, s: BinState, seed: number): Builder {
+export function buildBin(d: { x: number; z: number; rot: number }, s: BinState, seed: number, gy: (x: number, z: number) => number): Builder {
   const b = new Builder(), r = (n: number, k = 0) => h(seed, n, k, 7), f = new Frame(d.x, d.z, -Math.cos(d.rot), Math.sin(d.rot)), W = s.n * 1.6 + 1.7;
   const col = (k: number) => pick([rgb('#8f9698'), rgb('#7f8a86'), rgb('#4f7a55'), rgb('#9aa0a0')], r(1, k));
   b.dirt = 0.75;
-  const bags = (n: number, spread: number) => { for (let k = 0; k < n; k++) { const u = (r(20, k) - 0.5) * W * spread, dd = -0.4 + r(21, k) * 2 * (r(22, k) < 0.5 ? 1 : -0.4), z = 0.3 + r(23, k) * 0.35, [x, , y] = f.at(u, 0, dd); b.dirt = 0.2; if (r(24, k) < 0.25) b.box(x, 0, y, z * 1.5, z * 0.9, z, rgb('#a8835a'), 0, r(25, k) * 3); else { b.blob(x, z * 0.5, y, z * 0.72, z * 0.68, pick(BAG, r(26, k)), k); b.blob(x, z * 1.15, y, z * 0.17, z * 0.24, pick(BAG, r(26, k)), k); } } };
+  const bags = (n: number, spread: number) => { for (let k = 0; k < n; k++) { const u = (r(20, k) - 0.5) * W * spread, dd = -0.4 + r(21, k) * 2 * (r(22, k) < 0.5 ? 1 : -0.4), z = 0.3 + r(23, k) * 0.35, [x, , y] = f.at(u, 0, dd), o = gy(x, y); b.dirt = 0.2; if (r(24, k) < 0.25) b.box(x, o, y, z * 1.5, z * 0.9, z, rgb('#a8835a'), 0, r(25, k) * 3); else { b.blob(x, o + z * 0.5, y, z * 0.72, z * 0.68, pick(BAG, r(26, k)), k); b.blob(x, o + z * 1.15, y, z * 0.17, z * 0.24, pick(BAG, r(26, k)), k); } } };
   if (s.works > 0 && s.next === 'underground') { // dug up
     const c = cells.siteboard[0]; for (const [a, e, g, i] of [[-W / 2, W / 2, 1.3, 1.36], [-W / 2, W / 2, -1.4, -1.34]]) b.fbox(f, a, e, 0.1, 1.2, g, i, rgb('#c9402c'), M.bars);
     b.fbox(f, -W / 2 + 0.3, W / 2 - 0.3, 0, 0.05, -1, 1, rgb('#241a12')); for (let k = 0; k < 6; k++) b.box(...f.at((r(2, k) - 0.5) * W, 0, 1.6), 1.4, 0.4 + r(3, k) * 0.5, 0.8, rgb('#6b533a'), 0, r(4, k) * 3);
@@ -235,16 +241,16 @@ function litterShapes(): THREE.BufferGeometry[] {
   return [paper, can, bottle, bag].map((b) => b.geometry());
 }
 export class Litter {
-  root = new THREE.Group(); private kinds: THREE.InstancedMesh[] = []; spots: { x: number; z: number; c: number; t: number; r: number; s: number }[] = [];
+  root = new THREE.Group(); private kinds: THREE.InstancedMesh[] = []; spots: { x: number; y: number; z: number; c: number; t: number; r: number; s: number }[] = [];
   constructor(map: CityMap, occ: Occupancy, gr: Ground, sim: Sim, mat: THREE.Material) {
-    const add = (x: number, z: number, t: number, i: number) => { if (inMap(x, z) && !occ.near(x, z, 0.3)) this.spots.push({ x, z, c: cellOf(x, z), t, r: h(i, 41) * 6, s: 0.6 + h(i, 42) * 1.3 }); };
+    const add = (x: number, z: number, t: number, i: number) => { if (inMap(x, z) && !occ.near(x, z, 0.3)) this.spots.push({ x, y: gr.y(x, z), z, c: cellOf(x, z), t, r: h(i, 41) * 6, s: 0.6 + h(i, 42) * 1.3 }); };
     sim.binDefs.forEach((b, k) => { for (let i = 0; i < 70; i++) { const a = h(k, i, 43) * 6.28, d = 1.5 + h(k, i, 44) ** 2 * 13; add(b.x + Math.cos(a) * d, b.z + Math.sin(a) * d, 0.12 + (d / 14) * 0.5 + h(k, i) * 0.15, k * 100 + i); } });
     for (let i = 0; i < 16000; i++) { const x = (h(i, 51) - 0.5) * 1010, z = (h(i, 52) - 0.5) * 1010, k = gr.kind(x, z); if (k.walk && !k.road || h(i, 53) < 0.25) add(x, z, 0.2 + h(i, 54) * 0.8, i + 9000); }
     this.kinds = litterShapes().map((g, k) => { const m = new THREE.InstancedMesh(g, mat, this.spots.length); m.receiveShadow = true; m.frustumCulled = false; m.setColorAt(0, LITTER[k][0]); this.root.add(m); return m; });
   }
   update(sim: Sim) {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3(), n = [0, 0, 0, 0];
-    for (const o of this.spots) if (sim.s.litter[o.c] > o.t) { const k = Math.floor(o.r * 97) % 4, im = this.kinds[k]; im.setColorAt(n[k], LITTER[k][Math.floor(o.r * 911) % LITTER[k].length]); im.setMatrixAt(n[k]++, m.compose(p.set(o.x, 0.012, o.z), q.setFromAxisAngle(up, o.r), s.setScalar(0.95 + o.s * 0.3))); }
+    for (const o of this.spots) if (sim.s.litter[o.c] > o.t) { const k = Math.floor(o.r * 97) % 4, im = this.kinds[k]; im.setColorAt(n[k], LITTER[k][Math.floor(o.r * 911) % LITTER[k].length]); im.setMatrixAt(n[k]++, m.compose(p.set(o.x, o.y + 0.012, o.z), q.setFromAxisAngle(up, o.r), s.setScalar(0.95 + o.s * 0.3))); }
     this.kinds.forEach((im, k) => { im.count = n[k]; im.instanceMatrix.needsUpdate = true; im.instanceColor!.needsUpdate = true; });
   }
 }

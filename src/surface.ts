@@ -2,9 +2,13 @@
 import { HALF, type CityMap, type P } from './map.ts';
 
 export const SN = 2048, FAR = 9;
+/** Height of a kerb in metres. */
+export const KERB = 0.13;
 const S = SN / (HALF * 2);
 export class Surface {
   road = new Float32Array(SN * SN).fill(FAR); walk = new Float32Array(SN * SN).fill(FAR); tram = new Float32Array(SN * SN).fill(FAR); lot = new Float32Array(SN * SN).fill(FAR);
+  /** Distance to the edge of everything that lies a kerb lower: streets, car parks, tram beds. Depot lanes are level with their yard. */
+  low = new Float32Array(SN * SN).fill(FAR);
   /** 1 + index into sim.streets (roads first, then footpaths). Aprons around buildings use ids after those. */
   roadId = new Uint16Array(SN * SN); walkId = new Uint16Array(SN * SN);
   readonly aprons: number; readonly bays: { x: number; z: number; tx: number; tz: number; seed: number }[] = [];
@@ -21,7 +25,7 @@ export class Surface {
       this.angle[k] = long(r.p);
       const side = r.c > 2 ? 3 : r.c === 2 ? 2.2 : 0;
       for (let i = 0; i + 1 < r.p.length; i++) {
-        seg(r.p[i], r.p[i + 1], r.w / 2, (q, d) => { if (r.c > roadRank[q] ? d < 0.4 : r.c === roadRank[q] && d < this.road[q]) { roadRank[q] = r.c; this.roadId[q] = k + 1; } else if (!this.roadId[q]) { this.roadId[q] = k + 1; } if (d < this.road[q]) this.road[q] = d; });
+        seg(r.p[i], r.p[i + 1], r.w / 2, (q, d) => { if (r.c > roadRank[q] ? d < 0.4 : r.c === roadRank[q] && d < this.road[q]) { roadRank[q] = r.c; this.roadId[q] = k + 1; } else if (!this.roadId[q]) { this.roadId[q] = k + 1; } if (d < this.road[q]) this.road[q] = d; if (!r.depot && d < this.low[q]) this.low[q] = d; });
         if (side) seg(r.p[i], r.p[i + 1], r.w / 2 + side, (q, d) => { if (r.c + 2 > walkRank[q] && d < 0.4 || (r.c + 2 === walkRank[q] && d < this.walk[q])) { walkRank[q] = r.c + 2; this.walkId[q] = k + 1; } else if (!this.walkId[q]) this.walkId[q] = k + 1; if (d < this.walk[q]) this.walk[q] = d; });
       }
     });
@@ -31,8 +35,12 @@ export class Surface {
     map.buildings.forEach((b, k) => { if (b.k === 'site' || b.yard) return; const id = this.aprons + 1 + (k % 400), half = b.k === 'garage' ? 0.5 : 1.15; this.angle[id - 1] = Math.atan2(b.p[1][1] - b.p[0][1], b.p[1][0] - b.p[0][0]); b.p.forEach((q, i) => seg(q, b.p[(i + 1) % b.p.length], half, (c, d) => { if (!this.walkId[c] || (walkRank[c] < 1 && d < 0.4)) { walkRank[c] = Math.max(1, walkRank[c]); this.walkId[c] = id; } if (d < this.walk[c]) this.walk[c] = d; })); });
     for (const t of map.tram) for (let i = 0; i + 1 < t.p.length; i++) seg(t.p[i], t.p[i + 1], 1.45, (q, d) => { if (d < this.tram[q]) this.tram[q] = d; });
     for (const t of map.rail) for (let i = 0; i + 1 < t.p.length; i++) seg(t.p[i], t.p[i + 1], 2.2, (q, d) => { if (d < this.tram[q]) this.tram[q] = d; });
-    this.parking(map, seg);
+    this.parking(map, seg); for (let i = 0; i < this.low.length; i++) this.low[i] = Math.min(this.low[i], this.tram[i], this.lot[i]);
   }
+  /** Ground height. */
+  y(x: number, z: number) { return this.lin(this.low, x, z) < 0 ? -KERB : 0; }
+  /** Same as near, but smooth between grid points: this is where the drawn kerb line runs. */
+  lin(f: Float32Array, x: number, z: number) { const u = (x + HALF) * S - 0.5, v = (z + HALF) * S - 0.5; if (!(u >= 0 && v >= 0 && u < SN - 1 && v < SN - 1)) return FAR; const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, q = j * SN + i; return (f[q] * (1 - a) + f[q + 1] * a) * (1 - b) + (f[q + SN] * (1 - a) + f[q + SN + 1] * a) * b; }
   /** Marked bays along car-park aisles and the edges of mapped car parks. */
   private parking(map: CityMap, seg: (a: P, b: P, half: number, cb: (i: number, d: number) => void, pad?: number) => void) {
     const inPoly = (p: P[], x: number, z: number) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > z !== p[j][1] > z && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; };
@@ -43,7 +51,7 @@ export class Surface {
       for (let k = 0; k < n; k++) {
         const u = m + (k + 0.5) * 2.5, x = a[0] + tx * u + nx * Math.abs(off), z = a[1] + tz * u + nz * Math.abs(off); let good = Math.max(Math.abs(x), Math.abs(z)) < HALF - 6;
         for (const [p, q] of [[-1.1, -2.3], [1.1, -2.3], [-1.1, 2.3], [1.1, 2.3], [0, 0]]) { const X = x + tx * p + nx * q, Z = z + tz * p + nz * q; if (!ok(X, Z) || this.near(this.road, X, Z) < 0.1 || this.near(this.tram, X, Z) < 0.5 || taken.some((t) => X > t.x0 && X < t.x1 && Z > t.z0 && Z < t.z1 && inPoly(t.p, X, Z))) good = false; }
-        if (good && !this.bays.some((o) => Math.abs((o.x - x) * o.tx + (o.z - z) * o.tz) < 4.9 && Math.abs((o.x - x) * -o.tz + (o.z - z) * o.tx) < 2.4 && Math.hypot(o.x - x, o.z - z) < 5)) { this.bays.push({ x, z, tx: nx, tz: nz, seed: seed++ }); seg([x - nx * 2.4, z - nz * 2.4], [x + nx * 2.4, z + nz * 2.4], 1.4, (q, d) => { if (d < this.lot[q]) this.lot[q] = d; }); }
+        if (good && !this.bays.some((o) => Math.abs((o.x - x) * o.tx + (o.z - z) * o.tz) < 4.9 && Math.abs((o.x - x) * -o.tz + (o.z - z) * o.tx) < 2.4 && Math.hypot(o.x - x, o.z - z) < 5)) { this.bays.push({ x, z, tx: nx, tz: nz, seed: seed++ }); seg([x - nx * 2.4, z - nz * 2.4], [x + nx * 2.4, z + nz * 2.4], 1.7, (q) => { const X = ((q % SN) + 0.5) / S - HALF - x, Z = (Math.floor(q / SN) + 0.5) / S - HALF - z, u = Math.abs(X * nx + Z * nz) - 3, v = Math.abs(Z * nx - X * nz) - 1.65, d = Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0); if (d < this.lot[q]) this.lot[q] = d; }); /* square bays, so a row of them has a straight kerb */ }
       }
     };
     for (const a of map.areas) if (a.a === 'lot') {

@@ -6,7 +6,7 @@ import { clamp } from './rng.ts';
 
 const EYE = 1.68, R = 0.35;
 export class Controls {
-  walking = false; yaw = 0; pitch = 0; readonly map: MapControls; onMode = () => {};
+  walking = false; yaw = 0; pitch = 0; readonly map: MapControls; onMode = () => {}; /** Height of the ground. */ ground = (_x: number, _z: number) => 0; private foot = 0;
   private keys = new Set<string>(); private bob = 0; private zoom = 0; private saved = { p: new THREE.Vector3(), t: new THREE.Vector3() }; private drag = false; private anim: { t: number; p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3 } | null = null;
   readonly cam: THREE.PerspectiveCamera; private el: HTMLElement; private occ: Occupancy;
   constructor(cam: THREE.PerspectiveCamera, el: HTMLElement, occ: Occupancy) {
@@ -26,7 +26,7 @@ export class Controls {
     if (this.walking) return; this.anim = null; this.saved.p.copy(this.cam.position); this.saved.t.copy(this.map.target);
     const [x, z] = this.free(...(at ?? [clamp(this.map.target.x, -HALF + 20, HALF - 20), clamp(this.map.target.z, -HALF + 20, HALF - 20)]));
     const d = new THREE.Vector3().subVectors(this.map.target, this.cam.position); this.yaw = Math.atan2(-d.x, -d.z); this.pitch = 0;
-    this.walking = true; this.map.enabled = false; this.cam.position.set(x, EYE, z); this.cam.fov = 56; this.cam.updateProjectionMatrix(); this.lock(); this.onMode();
+    this.walking = true; this.map.enabled = false; this.foot = this.ground(x, z); this.cam.position.set(x, EYE + this.foot, z); this.cam.fov = 56; this.cam.updateProjectionMatrix(); this.lock(); this.onMode();
   }
   leave() {
     if (!this.walking) return; this.walking = false; if (document.pointerLockElement) document.exitPointerLock();
@@ -43,7 +43,7 @@ export class Controls {
     }
     const sp = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 7 : 2.4, l = Math.hypot(f, s) || 1, sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), dx = ((-sn * f + cs * s) / l) * sp * dt, dz = ((-cs * f - sn * s) / l) * sp * dt, p = this.cam.position;
     if (f || s) { if (!this.occ.blocked(p.x + dx, p.z, R)) p.x += dx; if (!this.occ.blocked(p.x, p.z + dz, R)) p.z += dz; this.bob += sp * dt * 2.6; }
-    p.x = clamp(p.x, -HALF + 4, HALF - 4); p.z = clamp(p.z, -HALF + 4, HALF - 4); p.y = EYE + Math.sin(this.bob) * 0.025;
+    p.x = clamp(p.x, -HALF + 4, HALF - 4); p.z = clamp(p.z, -HALF + 4, HALF - 4); this.foot += (this.ground(p.x, p.z) - this.foot) * (1 - Math.exp(-dt * 10)); p.y = EYE + this.foot + Math.sin(this.bob) * 0.025;
     this.cam.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
   }
 }

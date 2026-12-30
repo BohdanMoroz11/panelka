@@ -7,6 +7,7 @@ import { buildBuilding, heightOf, lookKey } from './buildings.ts';
 import { makeGround, PX, SEL } from './ground.ts';
 import { Surface } from './surface.ts';
 import { binKey, buildBin, fences, furniture, roadworks, lampSpots, Litter, parkedCars, trees, wires } from './props.ts';
+import { ramps } from './levels.ts';
 import { industry } from './industry.ts';
 import { Traffic } from './traffic.ts';
 import { People } from './people.ts';
@@ -33,19 +34,19 @@ async function main() {
   U.uAtlas.value = makeAtlas(); const mat = cityMaterial(), mesh = (g: THREE.BufferGeometry, shadow = true) => { const m = new THREE.Mesh(g, mat); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); return m; };
 
   await progress(0.08, 'Pouring asphalt…');
-  const sf = new Surface(map), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, shops); scene.add(ground.mesh, ground.marks, boundary());
+  const sf = new Surface(map), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, shops); scene.add(ground.mesh, ground.root, ground.marks, boundary());
   await progress(0.2, 'Planting lindens…');
-  const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.geometry()); for (const b of industry(map, occ)) mesh(b.geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf, mat); scene.add(parked, horizon()); mesh(fences(map, occ, sf).geometry());
+  const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.settle(sf.y.bind(sf)).geometry()); mesh(ramps(map, sf, ground.zebras).geometry(), false); for (const b of industry(map, occ)) mesh(b.settle(sf.y.bind(sf)).geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf); scene.add(parked, horizon()); mesh(fences(map, occ, sf).settle(sf.y.bind(sf)).geometry());
   const works = mesh(roadworks(map, sim).geometry()); let worksKey = ''; const digKey = () => sim.s.streets.reduce((a, q, i) => (q.t > 0 ? a + i + ':' + Math.ceil(q.t / 4) + ' ' : a), '');
 
   const N = map.buildings.length, mains: THREE.Mesh[] = [], details: THREE.Mesh[] = [], keys: string[] = [];
   const build = (i: number) => {
-    const b = sim.s.b[i], g = buildBuilding(map.buildings[i], b, occ, i, sim.worksDays(i)); keys[i] = lookKey(b, sim.worksDays(i));
+    const b = sim.s.b[i], g = buildBuilding(map.buildings[i], b, occ, i, sim.worksDays(i)); g.main.settle(sf.y.bind(sf)); g.detail.settle(sf.y.bind(sf)); keys[i] = lookKey(b, sim.worksDays(i));
     if (mains[i]) { mains[i].geometry.dispose(); details[i].geometry.dispose(); mains[i].geometry = g.main.geometry(); details[i].geometry = g.detail.geometry(); } else { mains[i] = mesh(g.main.geometry()); mains[i].userData.b = i; details[i] = mesh(g.detail.geometry()); details[i].userData.b = i; }
   };
   for (let i = 0; i < N; i++) { build(i); if (i % 60 === 0) await progress(0.3 + (i / N) * 0.55, 'Stacking panels…'); }
   const binMesh: THREE.Mesh[] = [], binKeys: string[] = [];
-  const buildSite = (i: number) => { const s = sim.s.bins[i], g = buildBin(map.bins[i], s, i).geometry(); binKeys[i] = binKey(s); if (binMesh[i]) { binMesh[i].geometry.dispose(); binMesh[i].geometry = g; } else { binMesh[i] = mesh(g); binMesh[i].userData.bin = i; occ.addSolid(map.bins[i].x, map.bins[i].z, s.n * 0.8 + 0.4, 0.6, map.bins[i].rot); } };
+  const buildSite = (i: number) => { const s = sim.s.bins[i], g = buildBin(map.bins[i], s, i, sf.y.bind(sf)).settle(sf.y.bind(sf)).geometry(); binKeys[i] = binKey(s); if (binMesh[i]) { binMesh[i].geometry.dispose(); binMesh[i].geometry = g; } else { binMesh[i] = mesh(g); binMesh[i].userData.bin = i; occ.addSolid(map.bins[i].x, map.bins[i].z, s.n * 0.8 + 0.4, 0.6, map.bins[i].rot); } };
   map.bins.forEach((_, i) => buildSite(i));
   await progress(0.9, 'Waking the neighbours…');
   const litter = new Litter(map, occ, ground, sim, mat); scene.add(litter.root);
@@ -55,7 +56,7 @@ async function main() {
   const pinGeo = new THREE.OctahedronGeometry(1).scale(1, 1.4, 1), pins = new THREE.InstancedMesh(pinGeo, new THREE.MeshBasicMaterial({ fog: false }), map.bins.length); pins.frustumCulled = false; scene.add(pins);
   map.bins.forEach((_, i) => pins.setColorAt(i, new THREE.Color()));
 
-  const ctl = new Controls(cam, renderer.domElement, occ); cam.position.set(-40, 210, 390); ctl.map.target.set(20, 0, 60);
+  const ctl = new Controls(cam, renderer.domElement, occ); ctl.ground = (x, z) => sf.y(x, z); cam.position.set(-40, 210, 390); ctl.map.target.set(20, 0, 60);
   let speed = 2, last = 2, hour = 9.5, hold = false;
   // What you clicked glows a little: the ground shader lights streets, these two light buildings and container sites.
   const wash = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { t: SEL.t }, vertexShader: 'varying vec3 n,v;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalMatrix*normal;v=-p.xyz;gl_Position=projectionMatrix*p;}', fragmentShader: 'varying vec3 n,v;uniform float t;void main(){float f=1.-abs(dot(normalize(n),normalize(v)));gl_FragColor=vec4(1.,.82,.42,t*(.13+.3*f*f*f));}' })); wash.visible = false; wash.renderOrder = 3; wash.frustumCulled = false; scene.add(wash);
@@ -126,6 +127,7 @@ async function main() {
     if (speed) { traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position); people.update(dt, time, sky.night, cam.position); }
     slow += dt; if (slow > 0.25) {
       slow = 0; ui.update(speed, hour, ctl.walking); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
+      for (const t of ground.root.children as THREE.Mesh[]) if (t.userData.lod) t.visible = t.geometry.boundingSphere!.center.distanceTo(cam.position) < 165 === (t.userData.lod === 'near');
       for (const t of parked.children as THREE.InstancedMesh[]) if (t.userData.lod) { const near = t.boundingSphere!.center.distanceTo(cam.position) < 95; t.visible = near === (t.userData.lod === 'near'); }
       const wk = digKey(); if (wk !== worksKey) { worksKey = wk; works.geometry.dispose(); works.geometry = roadworks(map, sim).geometry(); }
       for (const t of plants.children as THREE.InstancedMesh[]) if (t.userData.small) t.visible = t.boundingSphere!.center.distanceTo(cam.position) < 190;

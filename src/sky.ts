@@ -28,7 +28,7 @@ gl_FragColor=vec4(col,1.);
 #include <colorspace_fragment>
 }` }));
     this.mesh.renderOrder = -10; this.mesh.frustumCulled = false; scene.add(this.mesh, this.sun, this.sun.target, this.hemi); scene.fog = this.fog;
-    this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096); this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.12;
+    this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096);
   }
   /** hour 0-24, dayOfYear 0-365 */
   update(hour: number, doy: number, focus: THREE.Vector3, radius: number, cam: THREE.Vector3) {
@@ -48,6 +48,7 @@ gl_FragColor=vec4(col,1.);
     // Snap the shadow camera to whole texels so shadows do not shimmer while moving.
     const sc = this.sun.shadow.camera, texel = (radius * 2) / 4096, k = (v: number) => Math.round(v / (texel * 16)) * texel * 16;
     this.sun.target.position.set(k(focus.x), 0, k(focus.z)); this.sun.position.copy(this.sun.target.position).addScaledVector(this.dir, 700);
+    this.sun.shadow.bias = (-0.9 * texel) / 1450; this.sun.shadow.normalBias = texel * 0.9; // only as much as the shadow map is coarse
     if (sc.right !== radius) { sc.left = sc.bottom = -radius; sc.right = sc.top = radius; sc.near = 50; sc.far = 1500; sc.updateProjectionMatrix(); }
     this.mesh.position.copy(cam);
   }
