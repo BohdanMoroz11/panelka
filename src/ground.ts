@@ -4,6 +4,7 @@ import { area, HALF, type CityMap, type P } from './map.ts';
 import { NOISE, U } from './material.ts';
 import { G, type Sim } from './sim.ts';
 import { KERB, SN, type Surface } from './surface.ts';
+import { OWN, Owners, WHO } from './owners.ts';
 import { terrain } from './levels.ts';
 import { h } from './rng.ts';
 
@@ -12,7 +13,7 @@ export interface Zebra { x: number; z: number; tx: number; tz: number; w: number
 export interface Ground { /** Invisible plane for clicks. */ mesh: THREE.Mesh; root: THREE.Group; marks: THREE.Mesh; zebras: Zebra[]; /** Height underfoot. */ y(x: number, z: number): number; update(sim: Sim): void; kind(x: number, z: number): Kind }
 const ROADMAT = { asphalt: 0, sett: 1, concrete: 2, dirt: 3, tiles: 4 };
 
-export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = []): Ground {
+export function makeGround(map: CityMap, lamps: P[], sf: Surface, owners: Owners, shops: P[] = []): Ground {
   const layer = (size: number) => { const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.scale(size / (HALF * 2), size / (HALF * 2)); g.translate(HALF, HALF); return g; };
   const A = layer(2048), fill = (p: P[], c: string) => { A.fillStyle = c; A.beginPath(); p.forEach(([x, z], i) => (i ? A.lineTo(x, z) : A.moveTo(x, z))); A.closePath(); A.fill(); };
   for (const k of ['concrete', 'grass', 'play'] as const) for (const a of map.areas) if (a.a === k) fill(a.p, { concrete: '#f00', grass: '#0f0', play: '#00f' }[k]);
@@ -37,7 +38,8 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = [
   const st = new Uint8Array(64 * 64 * 4), tSt = data(st, 64, 64, false);
   sf.angle.forEach((a, i) => { const q = (i + 1 + 2048) * 4; let t = a % Math.PI; if (t < 0) t += Math.PI; st[q] = (t / Math.PI) * 255; st[q + 1] = h(i, 91) * 255; });
   const cell = new Uint8Array(G * G * 4), tCell = data(cell, G, G, false); tCell.magFilter = tCell.minFilter = THREE.LinearFilter;
-  const uni = { tA: { value: canvasTex(A) }, tD: { value: data(sdf, SN, SN, true) }, tI: { value: data(ids, SN, SN, false) }, tS: { value: tSt }, tC: { value: tCell }, uSel: SEL.id, uSelT: SEL.t };
+  const own = new Uint8Array(Owners.N ** 2 * 4); owners.who.forEach((w, i) => { own[i * 4 + w - 1] = 255; }); // one channel per owner, so borders stay smooth
+  const uni = { tO: { value: data(own, Owners.N, Owners.N, true) }, uOwn: SEL.owners, uAt: SEL.at, uOc: { value: WHO.map((w) => new THREE.Color(OWN[w].color)) }, tA: { value: canvasTex(A) }, tD: { value: data(sdf, SN, SN, true) }, tI: { value: data(ids, SN, SN, false) }, tS: { value: tSt }, tC: { value: tCell }, uSel: SEL.id, uSelT: SEL.t };
 
   const mat = new THREE.MeshLambertMaterial();
   mat.onBeforeCompile = (s) => {
@@ -45,7 +47,7 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, shops: P[] = [
     Object.assign(s.uniforms, U, uni);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLv; varying float vLv,vDn; varying vec2 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP=position.xz; vLv=aLv; vDn=-position.y;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-varying vec2 vP; varying float vLv,vDn; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight,uSel,uSelT;
+varying vec2 vP; varying float vLv,vDn; uniform sampler2D tA,tD,tI,tS,tC,uLamps; uniform float uNight,uSel,uSelT,uOwn; uniform sampler2D tO; uniform vec3 uOc[3],uAt;
 ${NOISE}
 vec4 row(float id,float r){return texelFetch(tS,ivec2(int(mod(id,64.)),int(floor(id/64.))+int(r)),0);}
 vec2 rot(vec2 p,float a){float c=cos(a),s=sin(a);return vec2(p.x*c+p.y*s,-p.x*s+p.y*c);}
@@ -131,6 +133,10 @@ vec3 bed=vec3(.185,.17,.155)*(.6+.75*h21(floor(vP*11.))*far+.35*(1.-far)); bed=m
 c=mix(c,c*vec3(.55,.49,.41),smoothstep(.35,1.,litter)*smoothstep(.35,.75,fbm(vP*.28+13.)+litter*.25)*max(inside(D.g),road)*.75);
 // the street you clicked: a faint warm wash with a brighter rim
 if(uSel>.5){ float onR=step(abs(rid-uSel),.1)*road, onW=step(abs(wid-uSel),.1)*inside(D.g)*(1.-road), rim=max(onR*smoothstep(-.35,-.1,D.r),onW*smoothstep(-.3,-.08,D.g)); hit=max(onR,onW); c=mix(c,c*1.25+vec3(.10,.075,.02),hit*uSelT*.8); c=mix(c,vec3(.75,.6,.25),rim*uSelT*.6); }
+// a piece of land you clicked: a ring around the spot
+if(uAt.z>.5){ float ar=abs(length(vP-uAt.xy)-2.2); c=mix(c,vec3(.75,.55,.18),(1.-smoothstep(.16,.16+max(fwidth(ar),.05),ar))*uSelT*in1); }
+// who owns the land: flat colours, streets a little paler, a thin line where one owner's land meets another's
+if(uOwn>.5){ vec3 o=texture2D(tO,q).rgb; float top=max(o.r,max(o.g,o.b)); vec3 oc=o.r>=top?uOc[0]:o.g>=top?uOc[1]:uOc[2]; float l=dot(c,vec3(.3,.59,.11)); oc=mix(oc,vec3(.8),road*.45+inside(D.g)*(1.-road)*.22); oc=mix(vec3(dot(oc,vec3(.3,.59,.11))),oc,.72); c=mix(oc*(.4+l*1.2),vec3(.02),(1.-smoothstep(.52,.62,top))*.55*mid); }
 // beyond the district the city becomes a pale paper model
 float o=smoothstep(-2.,3.,out1); vec3 paper=vec3(.55,.535,.49)*(.98+.04*n1); c=mix(c,paper,o); c=mix(c,vec3(.055,.17,.12),1.-smoothstep(.35,.35+max(fwidth(out1),.05),abs(out1)));
 vec3 lamp=texture2D(uLamps,q).rgb*in1; totalEmissiveRadiance+=c*lamp*vec3(1.,.66,.32)*uNight*3.4;
@@ -211,4 +217,4 @@ diffuseColor=vec4(c,vA*wear*mix(.92,1.,vRail)); totalEmissiveRadiance+=c*texture
 /** World size of one pixel at one metre distance; set by the camera. */
 export const PX = { value: 0.001 };
 /** Street picked by the player: its id in the ground shader, and how strongly it is lit. */
-export const SEL = { id: { value: 0 }, t: { value: 0 } };
+export const SEL = { id: { value: 0 }, t: { value: 0 }, /** Clicked piece of land: x, z, on. */ at: { value: new THREE.Vector3() }, owners: { value: 0 } };

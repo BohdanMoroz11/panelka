@@ -3,11 +3,16 @@ export type Kind = 'panel' | 'brick' | 'newb' | 'house' | 'garage' | 'retail' | 
 export type Surf = 'asphalt' | 'sett' | 'concrete' | 'dirt' | 'tiles';
 /** Plot around a house in its own axes: r = [u0,u1,d0,d1], add = how far each side reaches past the walls, gate = side with the gate. */
 export interface Yard { x: number; z: number; a: number; r: [number, number, number, number]; add: number[]; gate: number }
-export interface BuildingDef { id: number; k: Kind; lv: number; p: P[]; addr?: string; series?: string; yard?: Yard; shops?: [number, number, string][] }
+/** `n` says who exactly: the railway, a depot operator, the city's schools. */
+export interface Owner { o: 'city' | 'private' | 'state'; n: string }
+/** Without `own` a building belongs to private owners. */
+export interface BuildingDef { own?: Owner; id: number; k: Kind; lv: number; p: P[]; addr?: string; series?: string; yard?: Yard; shops?: [number, number, string][] }
 export interface Road { n: number[]; p: P[]; c: number; w: number; ow?: 1; s?: Surf; q?: number; aisle?: 1; depot?: 1; name?: string; en?: string }
 export interface BinDef { x: number; z: number; rot: number; main: 0 | 1; street: string }
 export interface CityMap {
   name: string; buildings: BuildingDef[]; roads: Road[]; foot: { n: number[]; p: P[]; w: number; steps?: 1; s?: Surf; x?: 1 }[];
+  /** Land whose owner is known. */
+  estates: (Owner & { use: string; p: P[] })[];
   tram: { n: number[]; p: P[] }[]; rail: { p: P[] }[]; areas: { a: 'grass' | 'play' | 'concrete' | 'lot'; p: P[] }[];
   /** Access to doors, gates and shops: belongs to no street, so nobody maintains it. */
   paths: { p: P[]; w: number; s: Surf; use: string }[]; lots: { x: number; z: number; a: number; w: number; d: number }[]; waste: P[];

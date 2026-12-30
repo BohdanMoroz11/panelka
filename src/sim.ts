@@ -171,10 +171,12 @@ export class Sim {
   richGoal(i: number) { const b = this.s.b[i]; return clamp({ newb: 0.5, house: 0.32, brick: 0.2, panel: 0.17 }[b.kind as string] ?? 0) + (b.works === 'done' ? 0.18 : 0) + (b.cond - 0.4) * 0.12 + (this.place(i) - 0.45) * 0.6; }
   /** How good business is at this address, 0..1. */
   trade(i: number) { let w = 0, n = 0; for (const j of this.around.get(i) ?? []) { w += this.s.b[j].rich * this.homes[j]; n += this.homes[j]; } return clamp((n ? w / n : 0.2) * 0.75 + this.place(i) * 0.5); }
+  /** Who decides about a building. The city and the state pay the city no property tax. */
+  who(i: number) { return this.defs[i].own?.o ?? 'private'; }
   /** Yearly tax of one building: its homes, its shops, its workshops. */
   taxOf(i: number): { homes: number; shops: number[]; other: number; total: number } {
     const b = this.s.b[i], up = b.build === 1, d = this.defs[i], t = up && b.shops ? this.trade(i) : 0, homes = up && !b.derelict ? this.homes[i] * (30 + 290 * clamp(b.rich)) : 0, shops = up ? (b.shops ?? []).map((q) => shopSize(q) * 0.6 * t) : [];
-    const other = !up ? 0 : b.derelict ? (this.s.policy.vacant && !this.notice('vacant') ? 1500 : 0) : { industrial: 3.5, garage: 2, retail: 2 }[d.k as string] ?? 0; const rest = b.derelict ? other : other * this.areas[i]; return { homes, shops, other: rest, total: homes + shops.reduce((a, q) => a + q, 0) + rest };
+    const other = !up || this.who(i) !== 'private' ? 0 : b.derelict ? (this.s.policy.vacant && !this.notice('vacant') ? 1500 : 0) : { industrial: 3.5, garage: 2, retail: 2 }[d.k as string] ?? 0; const rest = b.derelict ? other : other * this.areas[i]; return { homes, shops, other: rest, total: homes + shops.reduce((a, q) => a + q, 0) + rest };
   }
   taxes(): Record<TaxGroup | 'total', number> {
     const o = { old: 0, new: 0, houses: 0, shops: 0, industry: 0, vacant: 0, total: 0 };

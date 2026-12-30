@@ -21,12 +21,13 @@ The pale model city beyond the green line is outside your district.
 
 ## What is real and what is made up
 
-Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, budgets and every shop sign are invented by the game. It makes no claim about any real building.
+Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, budgets, most property owners and every shop sign are invented by the game. It makes no claim about any real building.
 
 ## How it fits together
 
 - `tools/`: `map:fetch` downloads the area, `map:build` turns it into `public/maps/*.json`. The area is set in `tools/area.mjs`.
 - `src/sim.ts`: the simulation, with no rendering in it. `npm test` covers it.
+- `src/owners.ts`: who owns each building and each metre of land: the city, private owners or the state.
 - `src/buildings.ts`: builds every facade from the footprint and the building's current state.
 - `src/vehicles.ts`, `src/figures.ts`, `src/plants.ts`, `src/models.ts`: cars, buses and trucks; people and dogs; trees and weeds; trams. `node tools/models.mjs <dir> cars people trees` renders them up close.
 - `src/industry.ts`: what stands in storage lots and on waste ground.

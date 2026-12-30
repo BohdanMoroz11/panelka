@@ -9,11 +9,12 @@ import { Surface } from './surface.ts';
 import { binKey, buildBin, fences, furniture, roadworks, lampSpots, Litter, parkedCars, trees, wires } from './props.ts';
 import { ramps } from './levels.ts';
 import { industry } from './industry.ts';
+import { OWN, Owners, WHO } from './owners.ts';
 import { Traffic } from './traffic.ts';
 import { People } from './people.ts';
 import { boundary, horizon, Sky } from './sky.ts';
 import { Controls } from './controls.ts';
-import { TAX_STEPS, UI, type Pick } from './ui.ts';
+import { TAX_STEPS, UI, type Layer, type Pick } from './ui.ts';
 
 const KEY = 'panelka-save-2', SPEED = [0, 0, 0.1, 0.4, 1.5]; // days per second: at 1x a year takes an hour
 const DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
@@ -34,7 +35,7 @@ async function main() {
   U.uAtlas.value = makeAtlas(); const mat = cityMaterial(), mesh = (g: THREE.BufferGeometry, shadow = true) => { const m = new THREE.Mesh(g, mat); m.castShadow = shadow; m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); return m; };
 
   await progress(0.08, 'Pouring asphalt…');
-  const sf = new Surface(map), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, shops); scene.add(ground.mesh, ground.root, ground.marks, boundary());
+  const sf = new Surface(map), owners = new Owners(map, sf), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, owners, shops); scene.add(ground.mesh, ground.root, ground.marks, boundary());
   await progress(0.2, 'Planting lindens…');
   const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.settle(sf.y.bind(sf)).geometry()); mesh(ramps(map, sf, ground.zebras).geometry(), false); for (const b of industry(map, occ)) mesh(b.settle(sf.y.bind(sf)).geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf); scene.add(parked, horizon()); mesh(fences(map, occ, sf).settle(sf.y.bind(sf)).geometry());
   const works = mesh(roadworks(map, sim).geometry()); let worksKey = ''; const digKey = () => sim.s.streets.reduce((a, q, i) => (q.t > 0 ? a + i + ':' + Math.ceil(q.t / 4) + ' ' : a), '');
@@ -62,7 +63,7 @@ async function main() {
   const wash = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { t: SEL.t }, vertexShader: 'varying vec3 n,v;void main(){vec4 p=modelViewMatrix*vec4(position,1.);n=normalMatrix*normal;v=-p.xyz;gl_Position=projectionMatrix*p;}', fragmentShader: 'varying vec3 n,v;uniform float t;void main(){float f=1.-abs(dot(normalize(n),normalize(v)));gl_FragColor=vec4(1.,.82,.42,t*(.13+.3*f*f*f));}' })); wash.visible = false; wash.renderOrder = 3; wash.frustumCulled = false; scene.add(wash);
   const band = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, uniforms: { t: SEL.t }, vertexShader: 'attribute float a;varying float v;void main(){v=a;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float v;uniform float t;void main(){gl_FragColor=vec4(1.,.8,.38,v*v*t);}' })); band.visible = false; band.renderOrder = 4; band.frustumCulled = false; scene.add(band); let edgeKey = '';
   const highlight = (dt: number) => {
-    const p = ui.pick; SEL.t.value += (0.75 - SEL.t.value) * Math.min(1, dt * 2.5); SEL.id.value = p && 'street' in p ? p.street + 1 : 0; const b = p && 'b' in p ? p.b : -1, bin = p && 'bin' in p ? p.bin : -1; wash.visible = b >= 0 || bin >= 0; band.visible = b >= 0;
+    const p = ui.pick; SEL.t.value += (0.75 - SEL.t.value) * Math.min(1, dt * 2.5); SEL.id.value = p && 'street' in p ? p.street + 1 : 0; if (p && 'land' in p) SEL.at.value.set(p.land[0], p.land[1], 1); else SEL.at.value.z = 0; const b = p && 'b' in p ? p.b : -1, bin = p && 'bin' in p ? p.bin : -1; wash.visible = b >= 0 || bin >= 0; band.visible = b >= 0;
     if (b >= 0) wash.geometry = mains[b].geometry; else if (bin >= 0) wash.geometry = binMesh[bin].geometry;
     if (b >= 0 && edgeKey !== b + keys[b]) { edgeKey = b + keys[b]; const v: number[] = [], a: number[] = [], P = map.buildings[b].p, n = P.length, top = Math.max(0.3, occ.height[b + 1]);
       const out = P.map((q, i) => { const o = P[(i + n - 1) % n], e = P[(i + 1) % n], l1 = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1, l2 = Math.hypot(e[0] - q[0], e[1] - q[1]) || 1, nx = (q[1] - o[1]) / l1 + (e[1] - q[1]) / l2, nz = -(q[0] - o[0]) / l1 - (e[0] - q[0]) / l2, l = Math.hypot(nx, nz) || 1; return [nx / l, nz / l]; });
@@ -70,18 +71,18 @@ async function main() {
       P.forEach((q, i) => { const j = (i + 1) % n, e = P[j], [ax, az] = out[i], [bx, bz] = out[j], w = 1.5, s = 0.2; quad([[q[0], 0.06, q[1]], [e[0], 0.06, e[1]], [e[0] + bx * w, 0.06, e[1] + bz * w], [q[0] + ax * w, 0.06, q[1] + az * w]], [0.95, 0.95, 0, 0]); const A = [q[0] + ax * s, q[1] + az * s], B = [e[0] + bx * s, e[1] + bz * s]; quad([[A[0], top + 0.55, A[1]], [B[0], top + 0.55, B[1]], [B[0], top - 0.5, B[1]], [A[0], top - 0.5, A[1]]], [0.95, 0.95, 0.2, 0.2]); });
       band.geometry.dispose(); band.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3)).setAttribute('a', new THREE.Float32BufferAttribute(a, 1)); }
   };
-  // Tax map: every building tinted by what it pays.
-  const taxMap = new THREE.Group(), taxMats = TAX_STEPS.map(([, c]) => new THREE.ShaderMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { c: { value: new THREE.Color(c).convertLinearToSRGB() } }, vertexShader: 'varying float l;void main(){l=.72+.28*max(0.,dot(normal,normalize(vec3(.35,.85,.4))));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float l;uniform vec3 c;void main(){gl_FragColor=vec4(c*l,1.);}' })); taxMap.visible = false; scene.add(taxMap);
-  const drawTaxes = () => { if (!taxMap.visible) return; mains.forEach((m, i) => { const o = (taxMap.children[i] ?? (taxMap.add(new THREE.Mesh()), taxMap.children[i])) as THREE.Mesh, t = sim.taxOf(i).total; o.geometry = m.geometry; o.matrixAutoUpdate = false; o.material = taxMats[TAX_STEPS.findIndex(([max]) => t < max)]; }); };
+  // Map layers: every building tinted by what it pays or by who owns it. The ground shader colours the land.
+  let layer: Layer = 'none'; const tint = new THREE.Group(), flat = (c: string) => new THREE.ShaderMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, uniforms: { c: { value: new THREE.Color(c).convertLinearToSRGB() } }, vertexShader: 'varying float l;void main(){l=.72+.28*max(0.,dot(normal,normalize(vec3(.35,.85,.4))));gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'varying float l;uniform vec3 c;void main(){gl_FragColor=vec4(c*l,1.);}' }), taxMats = TAX_STEPS.map(([, c]) => flat(c)), ownMats = WHO.map((w) => flat(OWN[w].color)); tint.visible = false; scene.add(tint);
+  const drawLayer = () => { tint.visible = layer !== 'none'; SEL.owners.value = layer === 'owners' ? 1 : 0; if (!tint.visible) return; mains.forEach((m, i) => { const o = (tint.children[i] ?? (tint.add(new THREE.Mesh()), tint.children[i])) as THREE.Mesh; o.geometry = m.geometry; o.matrixAutoUpdate = false; if (layer === 'owners') o.material = ownMats[WHO.indexOf(sim.who(i))]; else { const t = sim.taxOf(i).total; o.material = taxMats[TAX_STEPS.findIndex(([max]) => t < max)]; } }); };
   const select = (p: Pick) => { if (JSON.stringify(p) !== JSON.stringify(ui.pick)) SEL.t.value = 1.6; ui.select(p); };
   const setSpeed = (n: number) => { if (n) last = n; speed = n; ui.update(speed, hour, ctl.walking); };
   const go = (n: Partial<Note>) => {
     if (n.b !== undefined) { ctl.flyTo(...sim.pos[n.b]); select({ b: n.b }); } else if (n.bin !== undefined) { ctl.flyTo(map.bins[n.bin].x, map.bins[n.bin].z, 45); select({ bin: n.bin }); }
     else if (n.street !== undefined) { const p = (map.roads[n.street] ?? map.foot[n.street - map.roads.length]).p, q = p[Math.floor(p.length / 2)], o = p[Math.floor(p.length / 2) - 1] ?? q; ctl.flyTo((q[0] + o[0]) / 2, (q[1] + o[1]) / 2, 55); select({ street: n.street }); }
   };
-  const ui: UI = new UI($('ui'), sim, {
+  const ui: UI = new UI($('ui'), sim, owners, {
     speed: setSpeed, hour: (h) => { hold = h !== null; if (h !== null) hour = h % 24; }, walk: () => (ctl.walking ? ctl.leave() : ctl.enter()), close: () => select(null), changed: () => ui.update(speed, hour, ctl.walking),
-    taxes: (on) => { taxMap.visible = on; drawTaxes(); }, go, show: (k) => go(sim.example(k)),
+    layer: (l) => { layer = l; drawLayer(); }, go, show: (k) => go(sim.example(k)),
     reset: () => { wiped = true; localStorage.removeItem(KEY); location.reload(); },
   });
   let wiped = false; const store = () => { if (!wiped) try { localStorage.setItem(KEY, JSON.stringify(sim.s)); } catch { /* storage full or blocked: keep playing */ } };
@@ -97,7 +98,7 @@ async function main() {
     ray.setFromCamera(new THREE.Vector2(x, y), cam); ray.far = ctl.walking ? 60 : 3000;
     if (!ctl.walking) { const p = ray.intersectObject(pins)[0]; if (p?.instanceId !== undefined) return select({ bin: p.instanceId }); }
     const hit = ray.intersectObjects([...mains, ...details.filter((d) => d.visible && map.buildings[d.userData.b].yard), ...binMesh, ground.mesh], false)[0]; if (!hit) return select(null);
-    if (hit.object === ground.mesh) { const n = map.bins.findIndex((b) => Math.hypot(b.x - hit.point.x, b.z - hit.point.z) < 2.5); if (n >= 0) return select({ bin: n }); const at = sf.streetAt(hit.point.x, hit.point.z); return select(at && !map.roads[at[0]]?.depot ? { street: at[0] } : null); }
+    if (hit.object === ground.mesh) { const n = map.bins.findIndex((b) => Math.hypot(b.x - hit.point.x, b.z - hit.point.z) < 2.5); if (n >= 0) return select({ bin: n }); const at = sf.streetAt(hit.point.x, hit.point.z); if (at && !map.roads[at[0]]?.depot) return select({ street: at[0] }); return select(owners.at(hit.point.x, hit.point.z) ? { land: [hit.point.x, hit.point.z] } : null); }
     // Bags and containers are small: a hit close to a site counts as the site.
     const near = map.bins.findIndex((b) => Math.hypot(b.x - hit.point.x, b.z - hit.point.z) < 2.5 && hit.point.y < 3); if (hit.object.userData.bin !== undefined) select({ bin: hit.object.userData.bin }); else if (near >= 0) select({ bin: near }); else select({ b: hit.object.userData.b });
   };
@@ -129,7 +130,7 @@ async function main() {
     sky.update(hour, doy, focus, r, cam.position);
     if (speed) { traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position); people.update(dt, time, sky.night, cam.position); }
     slow += dt; if (slow > 0.25) {
-      slow = 0; ui.update(speed, hour, ctl.walking); drawTaxes(); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
+      slow = 0; ui.update(speed, hour, ctl.walking); drawLayer(); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
       for (const t of ground.root.children as THREE.Mesh[]) if (t.userData.lod) t.visible = t.geometry.boundingSphere!.center.distanceTo(cam.position) < 165 === (t.userData.lod === 'near');
       for (const t of parked.children as THREE.InstancedMesh[]) if (t.userData.lod) { const near = t.boundingSphere!.center.distanceTo(cam.position) < 95; t.visible = near === (t.userData.lod === 'near'); }
       const wk = digKey(); if (wk !== worksKey) { worksKey = wk; works.geometry.dispose(); works.geometry = roadworks(map, sim).geometry(); }
@@ -148,6 +149,6 @@ async function main() {
   renderer.setAnimationLoop((t) => { clock.update(t); const dt = clock.getDelta(); pace(dt); step(Math.min(0.05, dt)); });
 
   // Handy from the browser console, and used by the screenshot tool.
-  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip: (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); } } });
+  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, select, step, sf, owners, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip: (days: number) => { for (let i = 0; i < days; i++) sim.tickDay(); while (follow(400)); U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); } } });
 }
 main().catch((e) => { console.error(e); $('loadmsg').textContent = 'Could not start: ' + (e instanceof Error ? e.message : e); });

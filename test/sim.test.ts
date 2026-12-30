@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { Owners } from '../src/owners.ts';
+import { Surface } from '../src/surface.ts';
+import { centroid } from '../src/map.ts';
 import { Sim, CONSENT_NEEDED } from '../src/sim.ts';
 import type { CityMap } from '../src/map.ts';
 
@@ -106,4 +109,13 @@ test('graffiti: spreads when ignored, painting over leaves patches, proper clean
 test('saves from before graffiti and yearly budgets still load', () => {
   const old = JSON.parse(JSON.stringify(run(30).s)); delete old.policy.graffiti; for (const k of ['budget', 'past', 'grants', 'taken']) delete old[k]; old.money = 123; old.policy.reno = 2; old.policy.roads = 3; for (const b of old.b) { delete b.tags; delete b.buff; delete b.rich; delete b.shops; }
   const s = new Sim(map, old); for (let i = 0; i < 40; i++) s.tickDay(); assert.ok(Number.isFinite(s.tagAvg()) && s.tagAvg() > 0 && Number.isFinite(s.free()) && s.total() > 0 && s.s.policy.roads === 2 && !('reno' in s.s.policy)); assert.ok(s.s.b.every((b) => Number.isFinite(b.tags) && Number.isFinite(b.buff)));
+});
+
+test('every place has an owner, and only private owners pay property tax', () => {
+  const s = run(0), o = new Owners(map, new Surface(map)), mid = (use: string) => { const e = map.estates.find((q) => q.use === use && Math.max(...centroid(q.p).map(Math.abs)) < 500)!; return centroid(e.p); };
+  assert.ok(o.who.every((w) => w >= 1 && w <= 3)); console.log('land', Object.entries(o.share).map(([k, v]) => `${k} ${Math.round(v * 100)}%`).join(', '));
+  const at = (use: string) => { const e = map.estates.filter((q) => q.use === use), hits = [0, 0, 0]; e.forEach((q) => { const [x, z] = centroid(q.p), l = o.at(x, z); if (l) hits[['city', 'private', 'state'].indexOf(l.who)]++; }); return hits; };
+  assert.equal(o.at(...mid('Public car park'))!.who, 'city'); const jail = at('Prison grounds'), rail = at('Railway land'); assert.ok(jail[0] + jail[1] + rail[0] + rail[1] === 0, 'state land is state land');
+  map.buildings.forEach((b, i) => { const [x, z] = s.pos[i]; if (b.k === 'house' && Math.max(Math.abs(x), Math.abs(z)) < 500) assert.equal(o.at(x, z)!.who, 'private', 'a house stands on its own land'); if (s.who(i) !== 'private') { assert.equal(s.taxOf(i).homes + s.taxOf(i).other, 0); assert.ok(!s.homes[i], 'homes are private'); } });
+  const r = map.roads.find((q) => q.c === 4 && Math.max(...q.p[1].map(Math.abs)) < 400)!; assert.equal(o.at(...r.p[1])!.who, 'city'); assert.equal(o.at(600, 0), null);
 });

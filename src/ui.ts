@@ -1,9 +1,11 @@
 // The mayor's desk. Plain DOM, redrawn a few times a second.
 import { GRANTS, POLICIES, PROJECTS, shopName, type PolicyDef } from './catalogue.ts';
+import { OWN, WHO, type Owners, type Who } from './owners.ts';
 import { CONSENT_NEEDED, condWord, COST, dateOf, WALKS, type Note, type Policy, type Sim, type TaxGroup } from './sim.ts';
 
-export type Pick = { b: number } | { bin: number } | { street: number } | null;
-export interface Hooks { speed(n: number): void; hour(h: number | null): void; walk(): void; go(n: Note): void; reset(): void; close(): void; changed(): void; show(key: keyof Policy): void; taxes(on: boolean): void }
+export type Layer = 'none' | 'owners' | 'taxes';
+export type Pick = { land: [number, number] } | { b: number } | { bin: number } | { street: number } | null;
+export interface Hooks { speed(n: number): void; hour(h: number | null): void; walk(): void; go(n: Note): void; reset(): void; close(): void; changed(): void; show(key: keyof Policy): void; layer(l: Layer): void }
 const el = <K extends keyof HTMLElementTagNameMap>(t: K, cls = '', text = ''): HTMLElementTagNameMap[K] => { const e = document.createElement(t); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 const eur = (n: number) => (n < 0 ? '−' : '') + '€' + Math.abs(Math.round(n / 1000)).toLocaleString('en') + 'k';
 const TABS = ['Budget', 'Services', 'Projects', 'Rules'] as const;
@@ -14,13 +16,14 @@ const KIND: Record<string, string> = { panel: 'Panel block', brick: 'Older brick
 
 export class UI {
   private hooks: Hooks; private sim: Sim; private top: Record<string, HTMLElement> = {}; private pol: { d: PolicyDef; seg: HTMLButtonElement[]; cost: HTMLElement; text: HTMLElement; label: HTMLElement; bar: HTMLElement; from: HTMLElement; pace: HTMLElement; peek: number | null }[] = []; private speed = 2; private info: HTMLElement; private notes: HTMLElement; private hint: HTMLElement; private slider: HTMLInputElement; private speeds: HTMLButtonElement[] = [];
-  private pages: HTMLElement[] = []; private tabs: HTMLButtonElement[] = []; private tab = 0; private money!: HTMLElement; private moneyKey = ''; private taxOn = false; private proj: { label: HTMLElement; bar: HTMLElement; acts: HTMLButtonElement[]; show: HTMLButtonElement }[] = []; private msg!: HTMLElement;
+  private pages: HTMLElement[] = []; private tabs: HTMLButtonElement[] = []; private tab = 0; private money!: HTMLElement; private moneyKey = ''; private layer: Layer = 'none'; private layers: HTMLButtonElement[] = []; private key!: HTMLElement; private owners: Owners; private proj: { label: HTMLElement; bar: HTMLElement; acts: HTMLButtonElement[]; show: HTMLButtonElement }[] = []; private msg!: HTMLElement;
   private noteKey = ''; private infoKey = ''; pick: Pick = null; private err = '';
-  constructor(root: HTMLElement, sim: Sim, hooks: Hooks) {
-    this.sim = sim; this.hooks = hooks;
+  constructor(root: HTMLElement, sim: Sim, owners: Owners, hooks: Hooks) {
+    this.sim = sim; this.owners = owners; this.hooks = hooks;
     const t = el('div', 'card top'); t.append(el('span', 'name', 'Banishora'));
     for (const [k, label] of [['date', ''], ['money', 'Free to spend'], ['mood', 'Approval']]) { const s = el('span', 'stat num'); if (label) s.append(el('span', '', label)); s.append((this.top[k] = el('b'))); t.append(s); }
-    t.append(el('span', 'grow'));
+    t.append(el('span', 'grow')); const ly = el('div', 'speed layer'); ly.setAttribute('role', 'group'); ly.setAttribute('aria-label', 'Map colours');
+    for (const [k, s, tip] of [['none', 'City', 'The city as it looks'], ['owners', 'Owners', 'Colour land and buildings by who owns them'], ['taxes', 'Taxes', 'Colour buildings by the tax they pay']] as const) { const b = el('button', '', s); b.title = tip; b.onclick = () => this.setLayer(k); this.layers.push(b); ly.append(b); } t.append(ly); this.key = el('div', 'card key');
     const l = el('label', '', 'Time of day'); this.slider = el('input'); Object.assign(this.slider, { type: 'range', min: '0', max: '24', step: '0.1' }); this.slider.title = 'Drag to set and hold the hour, double-click to let it run'; this.slider.oninput = () => hooks.hour(+this.slider.value); this.slider.ondblclick = () => hooks.hour(null); l.append(this.slider); t.append(l);
     const sp = el('div', 'speed'); [['❚❚', 'Pause everything (Space)'], ['Just live', 'City life goes on, but the calendar stands still: nothing is built, decays or changes (1)'], ['1×', 'Calendar runs (2)'], ['4×', 'Faster (3)'], ['15×', 'Fastest (4)']].forEach(([s, tip], i) => { const b = el('button', i === 1 ? 'live' : '', s); b.title = tip; b.setAttribute('aria-label', i > 1 ? `Calendar speed ${s}` : i ? s : 'Pause'); b.onclick = () => hooks.speed(i); this.speeds.push(b); sp.append(b); }); t.append(sp);
     this.top.walk = el('button', 'primary', 'Walk (Tab)'); this.top.walk.onclick = () => hooks.walk(); t.append(this.top.walk);
@@ -28,39 +31,45 @@ export class UI {
     TABS.forEach((name, i) => { const b = el('button', '', name), page = el('div', 'page'); b.setAttribute('role', 'tab'); b.onclick = () => { this.open(i); this.refresh(); }; nav.append(b); p.append(page); this.tabs.push(b); this.pages.push(page); });
     this.top.money.parentElement!.onclick = () => { this.open(0); this.refresh(); }; this.money = el('div'); this.pages[0].append(this.money);
     const status = () => { const st = el('div', 'status'), row = el('div'), label = el('span', 'num'), track = el('span', 'track'), bar = el('i'), show = el('button', 'show', 'Show me'); track.append(bar); row.append(label, show); st.append(row, track); return { st, label, track, bar, show }; };
+    this.pages[1].append(el('p', 'lead', 'Work the city does itself, every day. Too little and people are unhappy, too much and the budget suffers.')); this.pages[3].append(el('p', 'lead', 'You cannot order private owners what to build or sell. Rules push them, but each owner decides, so change comes slowly.'));
     for (const d of POLICIES) {
       const s = el('section'), h = el('h3', '', d.title), cost = el('em', 'num'), seg = el('div', 'seg'), text = el('p'), { st, label, track, bar, show } = status(), from = el('u'), pace = el('p', 'pace');
       h.append(cost); const u = { d, seg: [] as HTMLButtonElement[], cost, text, label, bar, from, pace, peek: null as number | null };
       d.opts.forEach((o, i) => { const b = el('button', '', o); b.onclick = () => { this.say(sim.setPolicy(d.key, i)); u.peek = null; hooks.changed(); }; b.onpointerenter = b.onfocus = () => { u.peek = i; this.refresh(); }; b.onpointerleave = b.onblur = () => { u.peek = null; this.refresh(); }; seg.append(b); u.seg.push(b); });
-      from.title = 'Where it was when you last changed this'; show.onclick = () => hooks.show(d.key); track.append(from); st.append(pace); s.append(h, seg, text, st); this.pages[d.group === 'service' ? 1 : 3].append(s); this.pol.push(u);
+      from.title = 'Where it was when you last changed this'; show.onclick = () => hooks.show(d.key); track.append(from); st.append(pace); s.append(h, this.chip(d.on), seg, text, st); this.pages[d.group === 'service' ? 1 : 3].append(s); this.pol.push(u);
     }
     this.pages[2].append(el('p', 'lead', 'Paid in full from this year\'s budget when work starts. You can also click any street, block or container site on the map.'));
     for (const d of PROJECTS) {
       const s = el('section'), acts = el('div', 'pair'), { st, label, bar, show } = status(), btn = d.sizes.map((n) => { const b = el('button', 'primary num'); b.onclick = () => { this.say(sim.launch(d.id, n)); hooks.changed(); }; acts.append(b); return b; });
-      show.textContent = 'Show the worst'; show.onclick = () => { const i = d.targets(sim, 1)[0]; if (i !== undefined) hooks.go({ ...d.at(i) } as Note); }; s.append(el('h3', '', d.title), el('p', '', d.text), st, acts); this.pages[2].append(s); this.proj.push({ label, bar, acts: btn, show });
+      show.textContent = 'Show the worst'; show.onclick = () => { const i = d.targets(sim, 1)[0]; if (i !== undefined) hooks.go({ ...d.at(i) } as Note); }; s.append(el('h3', '', d.title), this.chip(d.on), el('p', '', d.text), st, acts); this.pages[2].append(s); this.proj.push({ label, bar, acts: btn, show });
     }
     const r = el('button', 'reset', 'Start over'); r.onclick = () => { if (confirm('Start over? Your current district will be lost.')) hooks.reset(); }; p.append(r); this.open(0);
     this.info = el('div', 'card info'); this.info.hidden = true; this.notes = el('div', 'notes'); this.hint = el('div', 'hint');
     const o = el('div', 'osm'); o.innerHTML = 'Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>';
-    root.append(t, p, this.info, this.notes, this.hint, el('div', 'cross'), o);
+    root.append(t, p, this.info, this.notes, this.hint, el('div', 'cross'), o, this.key); this.setLayer('none');
+  }
+  private chip(who: Who | 'any', text = '') { const c = el('span', 'own ' + who, text || { city: 'City property', private: 'Private property', state: 'State property', any: 'City and private property' }[who]); return c; }
+  private setLayer(l: Layer) {
+    this.layer = l; this.layers.forEach((b, i) => { const on = ['none', 'owners', 'taxes'][i] === l; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); this.hooks.layer(l); this.moneyKey = ''; this.key.hidden = l === 'none';
+    const item = (c: string, t: string) => { const q = el('span', '', t), i = el('i'); i.style.background = c; q.prepend(i); return q; };
+    this.key.replaceChildren(...(l === 'owners' ? WHO.map((w) => item(OWN[w].color, `${OWN[w].name}, ${Math.round(this.owners.share[w] * 100)}% of land`)) : TAX_STEPS.map(([, c, t]) => item(c, t)))); if (l === 'taxes') this.key.prepend(el('b', '', 'Tax a year'));
   }
   private open(i: number) { this.tab = i; this.say(null); this.pages.forEach((p, k) => (p.hidden = k !== i)); this.tabs.forEach((b, k) => { b.classList.toggle('on', k === i); b.setAttribute('aria-selected', String(k === i)); }); this.moneyKey = ''; }
   private say(e: string | null) { this.msg.textContent = e ?? ''; this.msg.hidden = !e; }
   /** The whole year on one page: what came in, what is promised, what is left, and what next year looks like. */
   private drawMoney() {
     const s = this.sim, S = s.s, b = S.budget, total = s.total(), up = b.upkeep + s.reserved(), free = s.free(), next = s.forecast(), wait = s.waiting(), tax = s.taxes();
-    const key = JSON.stringify([b.year, s.daysLeft(), Math.round(total), Math.round(up / 500), b.projects, S.policy, S.grants, S.taken, wait, Math.round(next.tax / 500), this.taxOn]); if (key === this.moneyKey) return; this.moneyKey = key;
+    const key = JSON.stringify([b.year, s.daysLeft(), Math.round(total), Math.round(up / 500), b.projects, S.policy, S.grants, S.taken, wait, Math.round(next.tax / 500), this.layer]); if (key === this.moneyKey) return; this.moneyKey = key;
     const row = (t: string, v: number, cls = '', sign = '') => { const d = el('div', 'row ' + cls); d.append(el('span', '', t), el('b', 'num', sign + eur(v))); return d; }, sec = (t: string, ...c: HTMLElement[]) => { const q = el('section'); q.append(el('h3', '', t), ...c); return q; };
     const bar = el('div', 'split'); for (const [c, v, t] of [['up', up, 'Services'], ['pr', b.projects, 'Projects'], ['fr', free, 'Free']] as const) { const i = el('i', c); i.style.width = Math.max(0, v / total) * 100 + '%'; i.title = `${t}: ${eur(v)}`; bar.append(i); }
-    const whole = b.year !== dateOf(0).getUTCFullYear(), taxAct = el('button', 'show', this.taxOn ? 'Hide the tax map' : 'Show taxes on the map'); taxAct.onclick = () => { this.taxOn = !this.taxOn; this.hooks.taxes(this.taxOn); this.moneyKey = ''; this.refresh(); };
-    const legend = el('div', 'legend'); if (this.taxOn) for (const [, c, t] of TAX_STEPS) { const q = el('span', '', t), i = el('i'); i.style.background = c; q.prepend(i); legend.append(q); }
+    const whole = b.year !== dateOf(0).getUTCFullYear(), taxAct = el('button', 'show', this.layer === 'taxes' ? 'Hide the tax map' : 'Show taxes on the map'); taxAct.onclick = () => { this.setLayer(this.layer === 'taxes' ? 'none' : 'taxes'); this.refresh(); };
     const groups = (Object.keys(TAX) as TaxGroup[]).filter((k) => tax[k] > 500).map((k) => row(TAX[k], tax[k])), diff = next.tax - b.tax;
     const paid = b.paid.slice(0, 5).map((q) => row(q.text, q.cost, 'small'));
     const funds = GRANTS.map((g) => { const d = el('div', 'fund'), run = S.grants.find((q) => q.id === g.id), ok = s.grantFree(g.id), a = el('button', 'primary', run ? `${run.left} more payment${run.left > 1 ? 's' : ''}` : ok ? 'Take' : 'Received'); a.disabled = !ok; a.setAttribute('aria-label', `${a.textContent}: ${g.title}`); a.onclick = () => { this.say(s.takeGrant(g.id)); this.hooks.changed(); }; const t = el('div'); t.append(el('b', '', g.title), el('span', 'num', g.years > 1 ? `${eur(g.amount)} a year for ${g.years} years` : `${eur(g.amount)} once`), el('small', '', g.text)); d.append(t, a); return d; });
     this.money.replaceChildren(
       sec(`Budget ${b.year}`, bar, row('Tax', b.tax, '', '+'), row('Funding', b.grants, '', '+'), row('Services, whole year', up, 'k-up', '−'), row('Projects', b.projects, 'k-pr', '−'), row('Free to spend', free, 'sum k-fr'), ...(wait.n ? [row(`Waiting to start: ${wait.n} renovation${wait.n > 1 ? 's' : ''}`, wait.cost, 'small')] : []), el('p', '', `Services are set aside until the end of the year. Free money not spent in ${s.daysLeft()} days is lost.${whole ? '' : ' The first year is short, so its tax is too.'}`)),
       ...(paid.length ? [sec('Paid for this year', ...paid)] : []),
-      sec('Tax, at today\'s level', ...groups, row('A full year', next.tax, 'sum'), el('p', '', 'Better kept places attract people who earn more, and shops follow them. Each year\'s tax is set on 1 January.'), taxAct, legend),
+      sec('Tax, at today\'s level', ...groups, row('A full year', next.tax, 'sum'), el('p', '', 'Better kept places attract people who earn more, and shops follow them. Each year\'s tax is set on 1 January.'), taxAct),
       sec(`Next year, if nothing changes`, row('Tax', next.tax, '', '+'), row('Funding', next.grants, '', '+'), row('Services', next.upkeep, '', '−'), row('Free to spend', next.free, 'sum'), ...(whole ? [el('p', '', Math.abs(diff) < 1000 ? 'Tax is about the same as this year.' : `Tax ${diff > 0 ? 'grows' : 'falls'} by ${eur(Math.abs(diff))}.`)] : [])),
       sec('Funding from outside', ...funds), ...(S.past.length ? [sec('Past years', ...S.past.slice(0, 6).map((y) => { const d = row(String(y.year), y.tax + y.grants, 'past'); d.children[0].append(el('small', 'num', ` ${eur(y.projects)} in projects, ${eur(y.lost)} lost`)); return d; }))] : []));
   }
@@ -87,12 +96,21 @@ export class UI {
     this.drawInfo();
   }
   private meter(label: string, v: number, text: string, mark?: number, invert = false) { const d = el('div', 'meter'), r = el('div'), t = el('span', 'track'), q = invert ? 1 - v * 1.4 : v, i = el('i', q < 0.35 ? 'bad' : q < 0.6 ? 'mid' : ''); r.append(el('span', '', label), el('span', 'num', text)); i.style.width = Math.min(100, v * 100) + '%'; t.append(i); if (mark) { const u = el('u'); u.style.left = mark * 100 + '%'; t.append(u); } d.append(r, t); return d; }
+  private ownerOf(i: number): string {
+    const s = this.sim, b = s.s.b[i], n = s.homes[i]; if (s.defs[i].own) return s.defs[i].own!.n; if (b.build < 1 || b.kind === 'site') return 'A developer';
+    if (b.derelict) return 'Heirs who cannot agree'; if (b.kind === 'house') return 'A family'; if (n) return `${n} flat owners, who vote together`; return { garage: 'Garage owners', church: 'The Church', retail: 'Shop owners' }[b.kind as string] ?? 'A company';
+  }
+  private ownerBox(who: Who, owner: string) { const d = el('div', 'owner'); d.append(this.chip(who, OWN[who].name), el('b', '', owner), el('small', '', OWN[who].text)); return d; }
   private drawInfo() {
-    const p = this.pick; this.info.hidden = !p; if (!p) return; const s = this.sim, S = s.s, body: HTMLElement[] = [], acts: [string, () => string | null, boolean][] = []; let title = '', kind = '', say = '', why: { text: string; v: number }[] = [];
+    const p = this.pick; this.info.hidden = !p; if (!p) return; const s = this.sim, S = s.s, body: HTMLElement[] = [], acts: [string, () => string | null, boolean][] = []; let who: Who = 'city', owner = '', title = '', kind = '', say = '', why: { text: string; v: number }[] = [];
     if ('street' in p) {
-      const i = p.street, q = S.streets[i], road = s.map.roads[i]; title = s.streetName(i); kind = `${Math.round(s.len[i])} m` + (road ? `, ${s.roadKind(i).toLowerCase()}` : ''); if (road) body.push(this.meter(`Carriageway: ${condWord(q.c)}`, q.c, Math.round(q.c * 100) + '%')); if (!road || road.c > 1) body.push(this.meter(`${WALKS[q.m]}: ${condWord(q.w)}`, q.w, Math.round(q.w * 100) + '%'));
+      owner = 'Sofia city'; const i = p.street, q = S.streets[i], road = s.map.roads[i]; title = s.streetName(i); kind = `${Math.round(s.len[i])} m` + (road ? `, ${s.roadKind(i).toLowerCase()}` : ''); if (road) body.push(this.meter(`Carriageway: ${condWord(q.c)}`, q.c, Math.round(q.c * 100) + '%')); if (!road || road.c > 1) body.push(this.meter(`${WALKS[q.m]}: ${condWord(q.w)}`, q.w, Math.round(q.w * 100) + '%'));
       if (q.t > 0) say = `Being resurfaced, ${q.t} days left.`; else { say = 'New asphalt and paving, after a month of works.'; acts.push([`Resurface, ${eur(s.resurfaceCost(i))}`, () => s.resurface(i), s.can(s.resurfaceCost(i))]); }
+    } else if ('land' in p) {
+      const l = this.owners.at(...p.land)!; who = l.who; title = l.use; owner = l.owner; if (l.b !== undefined) { title = `Plot of ${s.name(l.b)}`; owner = this.ownerOf(l.b); }
+      kind = 'Land';
     } else if ('b' in p) {
+      who = s.who(p.b); owner = this.ownerOf(p.b);
       const b = S.b[p.b], d = s.defs[p.b]; title = s.name(p.b); kind = KIND[b.kind] + (d.series && b.kind === 'panel' ? `, series ${d.series}` : '') + `, ${b.lv} floor${b.lv > 1 ? 's' : ''}` + (s.homes[p.b] ? `, ${s.homes[p.b]} home${s.homes[p.b] > 1 ? 's' : ''}` : '');
       if (b.build < 0) say = 'The old house is gone. The developer is preparing the plot.';
       else if (b.build < 1) body.push(this.meter('Construction', b.build, Math.round(b.build * 100) + '%'));
@@ -111,13 +129,13 @@ export class UI {
         if (b.tags > 0.08 || b.buff > 0.08) acts.push([`Clean the walls, ${eur(s.cleanCost(p.b))}`, () => s.cleanWalls(p.b), s.can(s.cleanCost(p.b))]);
       }
     } else {
-      const b = S.bins[p.bin], d = s.binDefs[p.bin]; title = d.street || 'Garbage containers'; kind = `${b.n} ${{ street: 'open containers at the kerb', screened: 'containers behind a screen', underground: 'underground containers' }[b.mode]}, ${b.load} homes`;
+      owner = 'Sofia city'; const b = S.bins[p.bin], d = s.binDefs[p.bin]; title = d.street || 'Garbage containers'; kind = `${b.n} ${{ street: 'open containers at the kerb', screened: 'containers behind a screen', underground: 'underground containers' }[b.mode]}, ${b.load} homes`;
       body.push(this.meter('Full', Math.min(1, b.fill), Math.round(b.fill * 100) + '%', undefined, true)); if (b.fill > 1) say = 'Overflowing. Bags are spreading along the street.';
       if (b.works > 0) say = `${b.next === 'underground' ? 'The pavement is dug up' : 'A crew is building the screen'}, ${b.works} days left.`;
       else { if (b.mode === 'street') acts.push([`Hide behind a screen, ${eur(COST.screened)}`, () => s.upgradeBin(p.bin, 'screened'), s.can(COST.screened)]); if (b.mode !== 'underground') acts.push([`Move underground, ${eur(COST.underground)}`, () => s.upgradeBin(p.bin, 'underground'), s.can(COST.underground)]); }
     }
-    const key = JSON.stringify([p, title, kind, say, this.err, acts.map((a) => [a[0], a[2]]), why.map((w) => w.text + Math.round(w.v * 100)), body.map((b) => b.textContent)]); if (key === this.infoKey) return; this.infoKey = key;
-    const h = el('h3', '', title), x = el('button', 'close', '×'); x.setAttribute('aria-label', 'Close'); x.onclick = () => this.hooks.close(); h.append(x); this.info.replaceChildren(h, el('div', 'kind', kind), ...body); if (why.length) { const t = el('div', 'why'); t.append(el('h4', '', 'What residents say')); for (const w of why) { const v = Math.round(w.v * 100); if (!v) continue; const d = el('div', v > 0 ? 'pro' : 'con'); d.append(el('span', '', w.text), el('b', 'num', (v > 0 ? '+' : '−') + Math.abs(v))); t.append(d); } this.info.append(t); } if (say) this.info.append(el('p', 'say', say));
+    const key = JSON.stringify([p, title, kind, owner, say, this.err, acts.map((a) => [a[0], a[2]]), why.map((w) => w.text + Math.round(w.v * 100)), body.map((b) => b.textContent)]); if (key === this.infoKey) return; this.infoKey = key;
+    const h = el('h3', '', title), x = el('button', 'close', '×'); x.setAttribute('aria-label', 'Close'); x.onclick = () => this.hooks.close(); h.append(x); this.info.replaceChildren(h, el('div', 'kind', kind), this.ownerBox(who, owner), ...body); if (why.length) { const t = el('div', 'why'); t.append(el('h4', '', 'What residents say')); for (const w of why) { const v = Math.round(w.v * 100); if (!v) continue; const d = el('div', v > 0 ? 'pro' : 'con'); d.append(el('span', '', w.text), el('b', 'num', (v > 0 ? '+' : '−') + Math.abs(v))); t.append(d); } this.info.append(t); } if (say) this.info.append(el('p', 'say', say));
     if (acts.length) { const a = el('div', 'acts'); acts.forEach(([t, fn, ok]) => { const b = el('button', 'primary', t); b.disabled = !ok; b.onclick = () => { this.err = fn() ?? ''; this.hooks.changed(); }; a.append(b); }); this.info.append(a); } if (this.err) this.info.append(el('p', 'err', this.err));
   }
 }

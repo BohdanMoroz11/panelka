@@ -29,8 +29,24 @@ function ring(geom) {
 
 const nodeIdx = new Map();
 const nid = (id) => { if (!nodeIdx.has(id)) nodeIdx.set(id, nodeIdx.size); return nodeIdx.get(id); };
-const map = { name: AREA.name, buildings: [], roads: [], foot: [], tram: [], rail: [], areas: [], trees: [], bins: [], lamps: [], benches: [], crossings: [], stops: [], fences: [] };
+const map = { name: AREA.name, buildings: [], roads: [], foot: [], tram: [], rail: [], areas: [], trees: [], bins: [], lamps: [], benches: [], crossings: [], stops: [], fences: [], estates: [] };
 const shops = [], rawStops = [];
+/** Owner of a piece of land, as far as its tags tell. Buildings standing on it (`h`) belong to the same owner. */
+function estate(t) {
+  const city = t['operator:type'] === 'public' || t.operator === 'Столична община', name = t.name ?? '';
+  if (/Столичен електротранспорт/.test(t.operator ?? '')) return { o: 'city', n: 'City transport company', use: /депо/.test(name) ? 'Transport depot' : 'Transport company yard', h: 1 };
+  if (['school', 'kindergarten'].includes(t.amenity)) return { o: 'city', n: 'City schools', use: t.amenity === 'school' ? 'School grounds' : 'Kindergarten grounds', h: 1 };
+  if (t.amenity === 'prison' || /затвор/.test(t.operator ?? '')) return { o: 'state', n: 'Ministry of Justice', use: 'Prison grounds', h: 1 };
+  if (t.landuse === 'military') return { o: 'state', n: 'Ministry of the Interior', use: 'Restricted state land', h: 1 };
+  if (t.landuse === 'railway') return { o: 'state', n: 'National railway', use: 'Railway land', h: 1 };
+  if (t.amenity === 'hospital' || t.amenity === 'research_institute') return city ? { o: 'city', n: 'City health service', use: 'Hospital grounds', h: 1 } : { o: 'state', n: 'Ministry of Health', use: t.amenity === 'hospital' ? 'Hospital grounds' : 'Research institute', h: 1 };
+  if (t.office === 'government') return { o: 'state', n: 'National government', use: 'Government grounds', h: 1 };
+  if (['park', 'garden', 'dog_park', 'playground', 'pitch', 'fitness_station'].includes(t.leisure)) return { o: 'city', n: 'City parks', use: { playground: 'Playground', pitch: 'Sports ground', dog_park: 'Dog park', fitness_station: 'Outdoor gym' }[t.leisure] ?? 'Park' };
+  if (t.landuse === 'construction') return { o: 'private', n: 'A developer', use: 'Development land' };
+  if (['industrial', 'commercial'].includes(t.landuse)) return { o: 'private', n: 'A company', use: 'Business land' };
+  if (t.amenity === 'parking' && t.parking !== 'underground') return ['private', 'customers', 'no'].includes(t.access) ? { o: 'private', n: 'A company', use: 'Private car park' } : { o: 'city', n: 'Sofia city', use: 'Public car park' };
+  return null;
+}
 const SMOOTH = { excellent: 0.95, good: 0.78, intermediate: 0.5, bad: 0.2, very_bad: 0.1 };
 const SURF = { sett: 'sett', cobblestone: 'sett', concrete: 'concrete', 'concrete:plates': 'concrete', dirt: 'dirt', ground: 'dirt', gravel: 'dirt', grass_paver: 'dirt', paving_stones: 'tiles', paved: 'tiles', asphalt: 'asphalt' };
 
@@ -80,6 +96,8 @@ for (const e of raw) {
     const st = t['addr:street'] ?? t['addr:place'];
     if (st) o.addr = st + (t['addr:housenumber'] ? ' ' + t['addr:housenumber'] : '');
     if (t['building:design']) o.series = t['building:design'].replace('BG:', '');
+    if (k === 'public') { const e = estate(t); o.own = e ? { o: e.o, n: e.n } : t.amenity === 'clinic' && t['operator:type'] === 'public' ? { o: 'city', n: 'City health service' } : b === 'office' ? undefined : { o: 'city', n: 'Sofia city' }; if (!o.own) delete o.own; }
+    else if (t.office === 'government') o.own = { o: 'state', n: 'National government' };
     map.buildings.push(o);
     continue;
   }
@@ -101,6 +119,7 @@ for (const e of raw) {
       : ['industrial', 'commercial', 'railway', 'military', 'construction'].includes(t.landuse) ? 'concrete' : null;
     const fence = t.landuse === 'industrial' && /депо/.test(t.name ?? '') ? 'concrete' : ['school', 'kindergarten'].includes(t.amenity) ? t.amenity : t.landuse === 'military' || t.amenity === 'prison' ? 'concrete' : null;
     if (fence) map.fences.push({ t: fence, p: ring(e.geometry), ...(/Тролей/.test(t.name ?? '') && { depot: 1 }) });
+    const own = e.geometry.length > 3 && estate(t); if (own) map.estates.push({ ...own, p: ring(e.geometry) });
     if (a && e.geometry.length > 3) map.areas.push({ a, p: ring(e.geometry) });
   }
 }
@@ -108,6 +127,10 @@ for (const e of raw) {
 const segDist = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], u = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(a[0] + dx * u - x, a[1] + dz * u - z); };
 const wayDist = (r, x, z) => { let d = 99; for (let i = 0; i + 1 < r.p.length; i++) d = Math.min(d, segDist(x, z, r.p[i], r.p[i + 1])); return d; };
 const outline = (p, step = 1) => p.flatMap((q, i) => { const o = p[(i + 1) % p.length], n = Math.max(1, Math.ceil(Math.hypot(o[0] - q[0], o[1] - q[1]) / step)); return Array.from({ length: n }, (_, k) => [q[0] + ((o[0] - q[0]) * k) / n, q[1] + ((o[1] - q[1]) * k) / n]); });
+
+// What stands on such land belongs to its owner too, except homes.
+for (const b of map.buildings) if (!['panel', 'brick', 'newb', 'house', 'church', 'site'].includes(b.k)) { const [x, z] = mid(b.p), e = map.estates.filter((q) => q.h && inside(q.p, x, z)).sort((p, q) => areaOf(p.p) - areaOf(q.p))[0]; if (e) b.own = { o: e.o, n: e.n }; }
+for (const e of map.estates) delete e.h;
 
 // Depot lanes are where trolleybuses sleep, not streets.
 for (const f of map.fences) if (f.depot) for (const r of map.roads) if (r.c === 1 && r.p.every((q) => inside(f.p, ...q))) r.depot = 1;
@@ -304,6 +327,7 @@ for (const s of sites) {
 }
 
 for (const r of map.roads) delete r.bb; for (const f of map.foot) delete f.bb; for (const f of map.paths) { delete f.bb; f.w = r1(f.w); }
+console.log('owners', JSON.stringify(map.buildings.reduce((a, b) => { const q = b.own ? b.own.o + ' ' + b.own.n : 'private'; a[q] = (a[q] ?? 0) + 1; return a; }, {})), 'estates', map.estates.length);
 console.log('nudged', nudged, 'yards', map.buildings.filter((b) => b.yard).length, 'stops', map.stops.length, 'depot lanes', map.roads.filter((r) => r.depot).length);
 writeFileSync(`public/maps/${AREA.id}.json`, JSON.stringify(map));
 const count = {};
