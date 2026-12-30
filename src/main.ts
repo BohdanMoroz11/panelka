@@ -135,7 +135,7 @@ async function main() {
       pins.visible = !ctl.walking; const s = Math.min(3.2, Math.max(0.7, cam.position.distanceTo(ctl.map.target) / 130)); sim.s.bins.forEach((b, i) => { pins.setMatrixAt(i, m4.makeScale(s, s, s).setPosition(map.bins[i].x, 4 + s * 2, map.bins[i].z)); pins.setColorAt(i, col.set(b.works > 0 ? '#5b8fc0' : b.fill > 1 ? '#c0392b' : b.fill > 0.7 ? '#d9992b' : '#4b9a68')); }); pins.instanceMatrix.needsUpdate = true; pins.instanceColor!.needsUpdate = true; pins.computeBoundingSphere();
     }
     highlight(dt); slowest += dt; if (slowest > 1.2) { slowest = 0; U.uTags.value = sim.tagAvg(); ground.update(sim); litter.update(sim); }
-    renderer.shadowMap.autoUpdate = false; if (frame % (ctl.walking ? 2 : 4) === 0 || frame < 4) renderer.shadowMap.needsUpdate = true;
+    renderer.shadowMap.autoUpdate = false; if (r <= 160 || frame % 4 === 0 || frame < 4) renderer.shadowMap.needsUpdate = true; // up close a late shadow makes moving cars flicker
     renderer.render(scene, cam);
   };
   await progress(1); step(0.016); $('load').classList.add('gone');
