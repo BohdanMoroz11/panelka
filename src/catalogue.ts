@@ -15,6 +15,7 @@ export interface PolicyDef {
 export const POLICIES: PolicyDef[] = [
   { key: 'trucks', on: 'city', group: 'service', title: 'Garbage trucks', opts: ['0', '1', '2', '3', '4', '5', '6'], cost: [0, 1, 2, 3, 4, 5, 6].map((n) => n * 168000), label: 'Container sites overflowing', text: (v, s) => `Empties ${v * SITES_PER_TRUCK} of ${s.binDefs.length} container sites a day.` },
   { key: 'roads', on: 'city', group: 'service', title: 'Street patching', opts: ['None', 'Worst holes', 'Thorough'], cost: [0, 168000, 384000], label: 'Average street condition', up: true, text: (v) => ['Every street slowly wears out.', 'Crews keep the very worst streets passable. For new asphalt, start a project.', 'Crews keep every street at least half decent. For new asphalt, start a project.'][v] },
+  { key: 'paint', on: 'city', group: 'service', title: 'Road markings', opts: ['None', 'Crossings', 'Everything'], cost: [0, 24000, 72000], label: 'Paint left on the streets', up: true, text: (v) => ['Traffic slowly wears the paint away.', 'A crew repaints a faded crossing every other day. Lane lines are left to wear off.', 'Crossings, and also a faded street every third day, main ones first.'][v] },
   { key: 'greens', on: 'city', group: 'service', title: 'Yards and greenery', opts: ['None', 'Basic', 'Good', 'Lush'], cost: [0, 96000, 216000, 408000], label: 'Greenery', up: true, text: (v) => ['Yards turn to bare dirt.', 'Mowed now and then.', 'Grass comes back between the blocks.', 'Proper green yards.'][v] },
   { key: 'graffiti', on: 'any', group: 'service', title: 'Graffiti', opts: ['Leave it', 'Paint over', 'Clean properly'], cost: [0, 60000, 168000], label: 'Reachable walls covered in graffiti', text: (v) => ['Every free wall fills up sooner or later.', 'Crews roll grey over the worst walls, three buildings a day. The patches never quite match.', 'Five buildings a day are cleaned and repainted properly. New tags still appear, but they do not last.'][v] },
   { key: 'balcony', on: 'private', group: 'rule', title: 'Balcony rules', opts: ['Anything goes', 'No new ones', 'Restore'], cost: [0, 0, 0], label: 'Flats with improvised balconies or insulation', text: (v) => ['People enclose and insulate as they please, so it slowly spreads.', 'New ones are banned. Old ones go when flats change hands, a few each month. Costs a little approval.', 'Owners must return the façade to the original, one flat at a time over about two years. Costs approval and makes people less keen on renovation.'][v] },
@@ -38,10 +39,14 @@ export interface ProjectDef {
 }
 const worst = (ids: number[], bad: (i: number) => number, n: number) => ids.map((i): [number, number] => [bad(i), i]).filter(([v]) => v > 0).sort((a, b) => b[0] - a[0]).slice(0, n).map(([, i]) => i);
 export const PROJECTS: ProjectDef[] = [
-  { id: 'streets', on: 'city', title: 'New asphalt and paving', text: 'Digs up the worst streets, main ones first. About a month of works, then they are like new.', unit: ['street', 'streets'], sizes: [5, 15],
+  { id: 'streets', on: 'city', title: 'New asphalt and paving', text: 'Digs up the worst streets, main ones first. About a month of works, with new markings as the last step.', unit: ['street', 'streets'], sizes: [5, 15],
     meter: (s) => ['Average street condition', s.metrics().roads, true],
     targets: (s, n) => worst(s.map.roads.map((_, i) => i).filter((i) => !s.map.roads[i].depot && !s.s.streets[i].t), (i) => 0.72 - (s.s.streets[i].c * 0.6 + s.s.streets[i].w * 0.4) - (s.map.roads[i].c > 1 ? 0 : 0.2), n),
     cost: (s, i) => s.resurfaceCost(i), start: (s, i) => s.resurface(i), at: (i) => ({ street: i }) },
+  { id: 'marks', on: 'city', title: 'Repaint road markings', text: 'Fresh lines and crossings on the most faded streets. The asphalt itself stays as it is.', unit: ['street', 'streets'], sizes: [10, 30],
+    meter: (s) => ['Paint left on the streets', s.paintAvg(), true],
+    targets: (s, n) => worst(s.map.roads.map((_, i) => i).filter((i) => s.marked(i) && !s.s.streets[i].t && !s.s.streets[i].p), (i) => 0.6 - s.paintOf(i) + (s.paintOf(i) < 0.6 ? s.map.roads[i].c * 0.05 : 0), n),
+    cost: (s, i) => s.paintCost(i), start: (s, i) => s.repaint(i), at: (i) => ({ street: i }) },
   { id: 'blocks', on: 'private', title: 'Block renovation', text: 'Offers renovation to the worst blocks. Once enough residents sign, the city pays its whole share and the scaffolding goes up.', unit: ['block', 'blocks'], sizes: [3, 10], later: true,
     meter: (s) => ['Old blocks renovated', s.renovated(), true],
     targets: (s, n) => worst(s.s.b.map((_, i) => i).filter((i) => ['panel', 'brick'].includes(s.s.b[i].kind) && s.s.b[i].works === 'none' && s.s.b[i].build === 1), (i) => 2 - s.s.b[i].cond + s.s.b[i].consent * 0.4, n),

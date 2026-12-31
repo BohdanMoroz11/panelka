@@ -9,8 +9,10 @@ import { terrain } from './levels.ts';
 import { h } from './rng.ts';
 
 export interface Kind { road: boolean; walk: boolean; grass: boolean; hard: boolean }
-/** A painted line from (x0,z0) to (x1,z1): width, and 1 + the road it lies on. */
-export type Strip = [x0: number, z0: number, x1: number, z1: number, w: number, id: number];
+/** A painted line from (x0,z0) to (x1,z1): width, whose paint it is, and how far along its street it lies (0 to 1). */
+export type Strip = [x0: number, z0: number, x1: number, z1: number, w: number, id: number, at: number];
+/** Places in the state texture that hold the paint of a street and of a crossing. */
+export const PAINT = (road: number) => 4096 + road, ZEBRA = (i: number) => 5120 + i;
 export interface Ground { /** Invisible plane for clicks. */ mesh: THREE.Mesh; root: THREE.Group; marks: THREE.Group; /** Repaints crossings and stop lines. */ paint(s: Strip[]): void; /** Index of the street whose carriageway is here, or -1. */ road(x: number, z: number): number; /** Height underfoot. */ y(x: number, z: number): number; update(sim: Sim): void; kind(x: number, z: number): Kind }
 const ROADMAT = { asphalt: 0, sett: 1, concrete: 2, dirt: 3, tiles: 4 };
 
@@ -36,7 +38,7 @@ export function makeGround(map: CityMap, lamps: P[], sf: Surface, owners: Owners
   for (let i = 0; i < n; i++) { sdf[i * 4] = enc(sf.road[i]); sdf[i * 4 + 1] = enc(sf.walk[i]); sdf[i * 4 + 2] = enc(sf.tram[i]); sdf[i * 4 + 3] = enc(sf.lot[i]); ids[i * 4] = sf.roadId[i] & 255; ids[i * 4 + 1] = sf.roadId[i] >> 8; ids[i * 4 + 2] = sf.walkId[i] & 255; ids[i * 4 + 3] = sf.walkId[i] >> 8; }
   const data = (a: Uint8Array<ArrayBuffer>, w: number, hh: number, linear: boolean) => { const t = new THREE.DataTexture(a, w, hh); if (linear) { t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 8; } t.needsUpdate = true; return t; };
   // Row 0-31: live condition per street. Row 32-63: fixed facts (direction, seed).
-  const st = new Uint8Array(64 * 64 * 4), tSt = data(st, 64, 64, false);
+  const st = new Uint8Array(64 * 128 * 4), tSt = data(st, 64, 128, false);
   sf.angle.forEach((a, i) => { const q = (i + 1 + 2048) * 4; let t = a % Math.PI; if (t < 0) t += Math.PI; st[q] = (t / Math.PI) * 255; st[q + 1] = h(i, 91) * 255; });
   const cell = new Uint8Array(G * G * 4), tCell = data(cell, G, G, false); tCell.magFilter = tCell.minFilter = THREE.LinearFilter;
   const own = new Uint8Array(Owners.N ** 2 * 4); owners.who.forEach((w, i) => { own[i * 4 + w - 1] = 255; }); // one channel per owner, so borders stay smooth
@@ -155,6 +157,8 @@ diffuseColor.rgb=c;`);
       const put = (id: number, c: number, w: number, m: number, f: number) => { st[id * 4] = c * 255; st[id * 4 + 1] = w * 255; st[id * 4 + 2] = m * 32; st[id * 4 + 3] = f; };
       const net = sim.net; for (let i = 0; i < map.roads.length; i++) { const q = (i + 1 + 2048) * 4; st[q + 2] = Math.min(1, net.roadLoad[i] / 1.3) * 255; st[q + 3] = Math.min(1, net.roadQ[i] / 700) * 255; }
       streets.forEach((s, i) => put(i + 1, s.c, s.w, s.m, ROADMAT[map.roads[i]?.s ?? 'asphalt'] + (s.t > 0 ? 8 : 0) + (map.roads[i]?.depot ? 16 : 0)));
+      const paint = (id: number, k: number, done: number, r: number) => { st[id * 4] = k * 255; st[id * 4 + 1] = done * 255; st[id * 4 + 2] = streets[r].t > 0 ? 255 : 0; st[id * 4 + 3] = streets[r].c * 255; };
+      map.roads.forEach((_, i) => paint(PAINT(i), streets[i].k, sim.painted(i), i)); sim.s.cross.forEach((c, i) => paint(ZEBRA(i), sim.painted(c.r) > sim.crossAt(c) ? 1 : c.k, 0, c.r));
       for (let k = 0; k < 400; k++) { const id = sf.aprons + 1 + k, b = sim.s.b[k]; if (b && id < 2048) put(id, 0, b.works === 'done' ? 0.95 : b.cond * 0.8 + 0.1, [0, 4, 2, 0, 1][Math.floor(h(k, 92) * 5)], 0); }
       for (let k = 0; k < 72; k++) put(sf.aprons + 401 + k, 0, 0.35 + (Math.floor(k / 8) % 3) * 0.2, [3, 4, 0][Math.floor(k / 24)], 0);
       tSt.needsUpdate = true;
@@ -171,17 +175,17 @@ function exactShadows(s: { vertexShader: string; fragmentShader: string }) {
 /** Painted lines and rails. Each strip keeps at least a pixel of width and fades instead, so nothing flickers from afar. */
 function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): { root: THREE.Group; paint: (s: Strip[]) => void } {
   let pos: number[] = [], off: number[] = [], col: number[] = [], inf: number[] = [], idx: number[] = [];
-  const strip = (x0: number, z0: number, x1: number, z1: number, w: number, y: number, rail: number, id: number) => {
+  const strip = (x0: number, z0: number, x1: number, z1: number, w: number, y: number, rail: number, id: number, at = 0) => {
     if (Math.max(Math.abs(x0), Math.abs(z0), Math.abs(x1), Math.abs(z1)) > HALF) return;
     const l = Math.hypot(x1 - x0, z1 - z0) || 1, nx = (-(z1 - z0) / l) * w / 2, nz = ((x1 - x0) / l) * w / 2, b = pos.length / 3;
-    for (const [x, z, s] of [[x0, z0, 1], [x1, z1, 1], [x1, z1, -1], [x0, z0, -1]]) { pos.push(x, y - KERB, z); off.push(nx * s, nz * s); col.push(rail); inf.push(id, w); }
+    for (const [x, z, s] of [[x0, z0, 1], [x1, z1, 1], [x1, z1, -1], [x0, z0, -1]]) { pos.push(x, y - KERB, z); off.push(nx * s, nz * s); col.push(rail); inf.push(id, w, at); }
     idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
   map.roads.forEach((r, ri) => {
     if (r.c < 3 || (r.s && r.s !== 'asphalt')) return;
-    const lanes = r.c === 4 ? Math.max(2, Math.round(r.w / 3.3)) : 2, dash = r.c === 4 ? 6 : 4.5;
+    const lanes = r.c === 4 ? Math.max(2, Math.round(r.w / 3.3)) : 2, dash = r.c === 4 ? 6 : 4.5, whole = r.p.reduce((s, q, i) => (i ? s + Math.hypot(q[0] - r.p[i - 1][0], q[1] - r.p[i - 1][1]) : 0), 0) || 1; let run = 0;
     for (let i = 0; i + 1 < r.p.length; i++) {
-      const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1], l = Math.hypot(bx - ax, bz - az); if (l < 1) continue;
+      const [ax, az] = r.p[i], [bx, bz] = r.p[i + 1], l = Math.hypot(bx - ax, bz - az), from = run; run += l; if (l < 1) continue;
       const tx = (bx - ax) / l, tz = (bz - az) / l;
       for (let k = 1; k < lanes; k++) {
         const o = (k / lanes - 0.5) * r.w;
@@ -189,27 +193,27 @@ function makeMarks(map: CityMap, sf: Surface, tSt: THREE.Texture): { root: THREE
           const x = ax + tx * d - tz * o, z = az + tz * d + tx * o, cx = x + tx, cz = z + tz;
           // No lane lines through junctions or under zebra crossings.
           if (map.crossings.some((q) => Math.hypot(q[0] - cx, q[1] - cz) < 4) || map.roads.some((q, qi) => qi !== ri && q.c > 1 && q.p.some((_, j) => { if (!j) return false; const [ex, ez] = q.p[j - 1], [fx, fz] = q.p[j], m = Math.hypot(fx - ex, fz - ez) || 1, ux = (fx - ex) / m, uz = (fz - ez) / m, u = Math.max(0, Math.min(m, (cx - ex) * ux + (cz - ez) * uz)); return Math.abs(ux * tz - uz * tx) > 0.4 && Math.hypot(ex + ux * u - cx, ez + uz * u - cz) < q.w / 2 + 1.5; }))) continue;
-          strip(x, z, x + tx * 2, z + tz * 2, 0.13, 0.012, 0, ri + 1);
+          strip(x, z, x + tx * 2, z + tz * 2, 0.13, 0.012, 0, PAINT(ri), (from + d) / whole);
         }
       }
     }
   });
   for (const b of sf.bays) for (const s of [-1.25, 1.25]) strip(b.x - b.tz * s - b.tx * 2.4, b.z + b.tx * s - b.tz * 2.4, b.x - b.tz * s + b.tx * 2.4, b.z + b.tx * s + b.tz * 2.4, 0.1, 0.012, 0, 0);
   for (const [set, g] of [[map.tram, 1.01], [map.rail, 1.435]] as const) for (const t of set) for (let i = 0; i + 1 < t.p.length; i++) { const [ax, az] = t.p[i], [bx, bz] = t.p[i + 1], l = Math.hypot(bx - ax, bz - az) || 1, nx = (-(bz - az) / l) * g / 2, nz = ((bx - ax) / l) * g / 2; for (const s of [1, -1]) strip(ax + nx * s, az + nz * s, bx + nx * s, bz + nz * s, 0.075, 0.025, 1, 0); }
-  const cut = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 2)); g.setAttribute('aRail', new THREE.Float32BufferAttribute(col, 1)); g.setAttribute('aInf', new THREE.Float32BufferAttribute(inf, 2)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx); pos = []; off = []; col = []; inf = []; idx = []; return g; };
+  const cut = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aOff', new THREE.Float32BufferAttribute(off, 2)); g.setAttribute('aRail', new THREE.Float32BufferAttribute(col, 1)); g.setAttribute('aInf', new THREE.Float32BufferAttribute(inf, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3)); g.setIndex(idx); pos = []; off = []; col = []; inf = []; idx = []; return g; };
   const m = new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 });
   m.onBeforeCompile = (s) => {
     exactShadows(s); Object.assign(s.uniforms, U, { tS: { value: tSt }, uPx: PX });
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aOff,aInf; attribute float aRail; uniform sampler2D tS; uniform float uPx; varying float vA,vRail,vK,vWk; varying vec2 vP;')
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aOff; attribute vec3 aInf; attribute float aRail; uniform sampler2D tS; uniform float uPx; varying float vA,vRail,vK,vWk; varying vec2 vP;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 float px=length(transformed-cameraPosition)*uPx*1.3, wide=max(aInf.y,px); transformed.xz+=aOff*(wide/aInf.y); vA=aInf.y/wide; vRail=aRail; vP=transformed.xz;
-vec4 k=texelFetch(tS,ivec2(int(mod(aInf.x,64.)),int(floor(aInf.x/64.))),0); vK=aInf.x<.5?.6:k.r; vWk=aInf.x<.5?0.:step(7.5,k.a*255.);`);
+vec4 k=texelFetch(tS,ivec2(int(mod(aInf.x,64.)),int(floor(aInf.x/64.))),0); vK=aInf.x<.5?.6:aInf.z<k.g?1.:min(k.r,.35+k.a*1.1); /* paint cannot hold on broken asphalt */ vWk=aInf.x<.5?0.:step(.5,k.b);`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying float vA,vRail,vK,vWk; varying vec2 vP; uniform float uNight; uniform sampler2D uLamps;\n${NOISE}`)
-      .replace('#include <color_fragment>', `if(vWk>.5)discard; float wear=mix(smoothstep(vK*1.25+.12,vK*1.25-.12,vn(vP*5.)*.6+vn(vP*17.)*.4),1.,vRail); vec3 c=mix(vec3(.62,.61,.57)*(.6+.4*vK),vec3(.42,.41,.4),vRail);
+      .replace('#include <color_fragment>', `if(vWk>.5||(vRail<.5&&vK<.03))discard; float wear=mix(smoothstep(vK*1.25+.12,vK*1.25-.12,vn(vP*5.)*.6+vn(vP*17.)*.4),1.,vRail); vec3 c=mix(vec3(.62,.61,.57)*(.55+.55*vK),vec3(.42,.41,.4),vRail);
 diffuseColor=vec4(c,vA*wear*mix(.92,1.,vRail)); totalEmissiveRadiance+=c*texture2D(uLamps,vP/1024.+.5).rgb*vec3(1.,.66,.32)*uNight*2.6;`);
   };
   const root = new THREE.Group(), add = () => { const q = new THREE.Mesh(cut(), m); q.receiveShadow = true; q.renderOrder = 1; q.frustumCulled = false; root.add(q); return q; }; add(); const live = add();
-  return { root, paint: (s) => { for (const [x0, z0, x1, z1, w, id] of s) strip(x0, z0, x1, z1, w, 0.014, 0, id); live.geometry.dispose(); live.geometry = cut(); } };
+  return { root, paint: (s) => { for (const [x0, z0, x1, z1, w, id, at] of s) strip(x0, z0, x1, z1, w, 0.014, 0, id, at); live.geometry.dispose(); live.geometry = cut(); } };
 }
 /** World size of one pixel at one metre distance; set by the camera. */
 export const PX = { value: 0.001 };

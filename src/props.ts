@@ -4,7 +4,7 @@ import { shade, Builder, Frame, M, rgb, type V3 } from './builder.ts';
 import { cells } from './atlas.ts';
 import { h, pick, clamp } from './rng.ts';
 import { HALF, type CityMap, type Occupancy, type P } from './map.ts';
-import { cellOf, type BinState, type Sim } from './sim.ts';
+import { cellOf, WORKS_DAYS, type BinState, type Sim } from './sim.ts';
 import type { Ground } from './ground.ts';
 import type { Surface } from './surface.ts';
 import { laneOffset } from './traffic.ts';
@@ -186,11 +186,15 @@ export function fences(map: CityMap, occ: Occupancy, sf: Surface): Builder {
 export function roadworks(map: CityMap, sim: Sim): Builder {
   const b = new Builder(); b.dirt = 0.2; const O = rgb('#e8622a'), Wt = rgb('#f2f0ea'), Y = rgb('#e0a81e');
   sim.s.streets.forEach((s, ri) => {
-    const r = map.roads[ri]; if (s.t <= 0 || !r) return; let left = 0;
-    for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az) || 1, f = new Frame(ax, az, (bx - ax) / l, (bz - az) / l); for (left = Math.max(left, 0.5); left < l; left += 5) for (const sd of [-1, 1]) { const [x, , z] = f.at(left, 0, sd * (r.w / 2 - 0.25)); if (!inMap(x, z)) continue; b.box(x, 0, z, 0.36, 0.04, 0.36, DARK); b.rod([x, 0.04, z], [x, 0.34, z], 0.14, 0.085, O, 8); b.rod([x, 0.34, z], [x, 0.5, z], 0.085, 0.05, Wt, 8); b.rod([x, 0.5, z], [x, 0.66, z], 0.05, 0.018, O, 8); } left -= l; }
+    const r = map.roads[ri]; if ((s.t <= 0 && s.p <= 0) || !r) return; let left = 0;
+    for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az) || 1, f = new Frame(ax, az, (bx - ax) / l, (bz - az) / l); for (left = Math.max(left, 0.5); left < l; left += s.t > 0 ? 5 : 9) for (const sd of [-1, 1]) { const [x, , z] = f.at(left, 0, sd * (r.w / 2 - 0.25)); if (!inMap(x, z)) continue; b.box(x, 0, z, 0.36, 0.04, 0.36, DARK); b.rod([x, 0.04, z], [x, 0.34, z], 0.14, 0.085, O, 8); b.rod([x, 0.34, z], [x, 0.5, z], 0.085, 0.05, Wt, 8); b.rod([x, 0.5, z], [x, 0.66, z], 0.05, 0.018, O, 8); } left -= l; }
+    if (s.t <= 0) { // a small machine rolling the new lines onto the asphalt
+      let d = sim.painted(ri) * sim.len[ri]; for (let k = 1; k < r.p.length; k++) { const [ax, az] = r.p[k - 1], [bx, bz] = r.p[k], l = Math.hypot(bx - ax, bz - az) || 1; if (d > l && k + 1 < r.p.length) { d -= l; continue; } const f = new Frame(ax, az, (bx - ax) / l, (bz - az) / l), p = f.at(Math.min(d, l), 0, r.c === 4 ? r.w / 6 : 0), g = new Frame(p[0], p[2], f.tx, f.tz); if (!inMap(p[0], p[2])) break;
+        b.fbox(g, -0.75, 0.6, 0.3, 0.62, -0.4, 0.4, Y); b.fbox(g, -0.1, 0.5, 0.62, 1.05, -0.32, 0.32, Wt); b.rod(g.at(-0.35, 0.62, 0), g.at(-0.35, 0.98, 0), 0.24, 0.24, rgb('#d8d6cf'), 12); for (const u of [-0.55, 0.42]) for (const e of [-0.44, 0.36]) b.rod(g.at(u, 0.2, e), g.at(u, 0.2, e + 0.08), 0.2, 0.2, DARK, 12, 0, DARK); for (const e of [-0.3, 0.3]) b.rod(g.at(-0.7, 0.6, e), g.at(-1.15, 1.05, e), 0.02, 0.02, DARK, 6); b.fbox(g, -0.1, 0, 0.05, 0.3, 0.42, 0.54, O); break; } return;
+    }
     const a = r.p[0], c = r.p[1], l = Math.hypot(c[0] - a[0], c[1] - a[1]) || 1, f = new Frame(a[0], a[1], (c[0] - a[0]) / l, (c[1] - a[1]) / l); if (l < 9 || r.w < 3.4 || !inMap(...a)) return;
     b.fbox(f, 1, 1.06, 0.75, 1, -r.w / 2 + 0.3, r.w / 2 - 0.3, Wt); for (let d = -r.w / 2 + 0.4; d < r.w / 2 - 0.6; d += 0.8) b.fbox(f, 0.99, 1.07, 0.76, 0.99, d, d + 0.4, O); for (const d of [-r.w / 2 + 0.5, r.w / 2 - 0.55]) b.fbox(f, 0.98, 1.08, 0, 0.75, d, d + 0.06, DARK);
-    const m = Math.min(l - 4, 6 + (1 - s.t / 28) * (l - 10)), p = f.at(m, 0, 0), rot = Math.atan2(-f.tz, f.tx), g = new Frame(p[0], p[2], f.tx, f.tz); // roller, moving along as the days pass
+    const m = Math.min(l - 4, 6 + (1 - s.t / WORKS_DAYS) * (l - 10)), p = f.at(m, 0, 0), rot = Math.atan2(-f.tz, f.tx), g = new Frame(p[0], p[2], f.tx, f.tz); // roller, moving along as the days pass
     for (const u of [-1.25, 1.25]) b.rod(g.at(u, 0.6, -0.8), g.at(u, 0.6, 0.8), 0.6, 0.6, rgb('#5a5c5e'), 16, 0, rgb('#4a4c4e')); b.box(p[0], 0.75, p[2], 2.5, 0.7, 1.15, Y, 0, rot); b.fbox(g, -0.75, 0.55, 2.35, 2.43, -0.7, 0.7, Y); for (const u of [-0.7, 0.45]) for (const d of [-0.64, 0.6]) b.fbox(g, u, u + 0.05, 1.45, 2.35, d, d + 0.05, DARK); b.fbox(g, -0.35, 0.05, 1.45, 1.95, -0.25, 0.25, DARK);
   });
   for (let i = 1; i < b.n * 3; i += 3) b.pos[i] -= KERB; // all of it stands on the carriageway

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { Owners } from '../src/owners.ts';
 import { Surface } from '../src/surface.ts';
 import { centroid } from '../src/map.ts';
-import { Sim, CONSENT_NEEDED } from '../src/sim.ts';
+import { Sim, CONSENT_NEEDED, PAINT_DAYS } from '../src/sim.ts';
 import type { CityMap } from '../src/map.ts';
 
 const map: CityMap = JSON.parse(readFileSync(new URL('../public/maps/banishora.json', import.meta.url), 'utf8'));
@@ -145,4 +145,13 @@ test('crossings: they matter on busy streets, hardly on quiet ones', () => {
 test('bad traffic makes the district worse, and old saves get their streets', () => {
   const bad = run(200, (s) => { for (const q of s.s.jn) { q.c = q.next = 0; } s.s.cross = []; }), same = run(200); assert.ok(bad.jam() > same.jam() + 0.05 && bad.danger() > same.danger()); assert.ok(bad.s.approval < same.s.approval - 0.01); assert.ok(avg(map.buildings.map((_, i) => bad.disturbed(i))) > avg(map.buildings.map((_, i) => same.disturbed(i))));
   const old = JSON.parse(JSON.stringify(same.s)); delete old.jn; delete old.cross; delete old.jams; const s = new Sim(map, old); assert.equal(s.s.jn.length, s.net.junctions.length); assert.ok(s.s.cross.length > 50); s.tickDay();
+});
+test('road markings: separate from the asphalt, painted last, wear with traffic, can be renewed', () => {
+  const s = new Sim(map); s.testMoney(3e6); const lines = map.roads.map((r, i) => ({ r, i })).filter(({ r }) => r.c > 2 && !r.depot && (r.s ?? 'asphalt') === 'asphalt').map(({ i }) => i), k = lines.map((i) => s.s.streets[i].k);
+  assert.ok(k.some((v) => v < 0.08) && k.some((v) => v > 0.2 && v < 0.6) && k.some((v) => v > 0.75), 'missing, worn and fresh at the start');
+  const i = lines.find((q) => s.s.cross.some((c) => c.r === q))!, q = s.s.streets[i]; q.k = 0.5; assert.equal(s.resurface(i), null); while (q.t > 0) s.tickDay(); assert.equal(q.c, 1); assert.equal(q.k, 0, 'new asphalt is bare'); assert.equal(q.p, PAINT_DAYS); assert.ok(s.s.cross.filter((c) => c.r === i).every((c) => c.k === 0));
+  for (let d = 0; d < PAINT_DAYS; d++) s.tickDay(); assert.equal(q.p, 0); assert.equal(q.k, 1); assert.ok(s.s.cross.filter((c) => c.r === i).every((c) => c.k > 0.99));
+  const j = lines.find((v) => v !== i && s.s.streets[v].k < 0.08 && s.s.streets[v].c < 0.8)!, c = s.s.streets[j].c; assert.equal(s.repaint(j), null); s.finishWorks(); assert.equal(s.s.streets[j].k, 1); assert.equal(s.s.streets[j].c, c, 'repainting leaves the asphalt alone');
+  const none = run(500), some = run(500, (v) => (v.s.policy.paint = 1)), all = run(500, (v) => (v.s.policy.paint = 2)); console.log('paint left', new Sim(map).paintAvg(), none.paintAvg(), some.paintAvg(), all.paintAvg()); assert.ok(none.paintAvg() < new Sim(map).paintAvg() - 0.1 && some.paintAvg() > none.paintAvg() && all.paintAvg() > some.paintAvg() + 0.2);
+  const old = JSON.parse(JSON.stringify(none.s)); delete old.policy.paint; for (const v of old.streets) { delete v.k; delete v.p; } for (const v of old.cross) delete v.k; const o = new Sim(map, old); for (let d = 0; d < 20; d++) o.tickDay(); assert.ok(o.s.streets.every((v) => Number.isFinite(v.k)) && o.s.cross.every((v) => Number.isFinite(v.k))); assert.ok(o.metrics().paint > 0);
 });

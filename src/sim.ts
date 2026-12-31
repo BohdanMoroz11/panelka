@@ -20,13 +20,15 @@ export interface BState {
   shops?: string[];  // what trades behind each shopfront right now
 }
 /** Every street and path has its own surface and its own state. Roads come first, footpaths after them. */
-export interface StreetState { c: number; w: number; m: number; t: number }
+export interface StreetState { c: number; w: number; m: number; t: number; /** How much of its paint is left, 0 to 1. */ k: number; /** Days left of painting new markings. */ p: number }
 export const WALKS = ['Grey paving tiles', 'Small interlocking pavers', 'Asphalt', 'Dirt track', 'Old concrete slabs'] as const;
 const ROAD_KIND: Record<Surf, string> = { asphalt: 'Asphalt', sett: 'Cobblestone', concrete: 'Concrete plates', dirt: 'Dirt and gravel', tiles: 'Paving' };
-export const WORKS_DAYS = 28;
+/** Digging and paving, then painting the lines. */
+export const WORKS_DAYS = 23, PAINT_DAYS = 5;
+export const paintWord = (k: number) => (k < 0.08 ? 'missing' : k < 0.35 ? 'almost gone' : k < 0.7 ? 'worn' : k < 0.92 ? 'clear' : 'fresh');
 export const condWord = (c: number) => (c < 0.2 ? 'destroyed' : c < 0.42 ? 'badly worn' : c < 0.68 ? 'patched and old' : c < 0.88 ? 'decent' : 'like new');
 export interface BinState { fill: number; n: number; mode: 'street' | 'screened' | 'underground'; works: number; next: 'screened' | 'underground' | null; load: number; served: number }
-export interface Policy { trucks: number; roads: number; greens: number; balcony: number; vacant: number; graffiti: number }
+export interface Policy { trucks: number; roads: number; paint: number; greens: number; balcony: number; vacant: number; graffiti: number }
 /** How a policy is going, in numbers the interface can draw. */
 export interface Status { label: string; now: number; from: number; text: string; pace: string; good: boolean }
 export interface Note { day: number; text: string; b?: number; bin?: number; street?: number; jn?: number; good?: boolean }
@@ -81,10 +83,11 @@ export class Sim {
     this.avenue = this.pos.map(([x, z]) => { let b = -1, bd = 80; map.roads.forEach((r, i) => { if (r.c > 2) for (let k = 1; k < r.p.length; k++) { const [ax, az] = r.p[k - 1], dx = r.p[k][0] - ax, dz = r.p[k][1] - az, u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)), d = Math.hypot(ax + dx * u - x, az + dz * u - z); if (d < bd) { bd = d; b = i; } } }); return b; });
     defs.forEach((d, i) => { if (d.shops?.length) this.around.set(i, this.pos.flatMap(([x, z], j) => (HOMES.includes(defs[j].k) || defs[j].k === 'site') && Math.hypot(x - this.pos[i][0], z - this.pos[i][1]) < 230 ? [j] : [])); });
     if (save && save.policy.graffiti === undefined) { save.policy.graffiti = 0; save.hist = []; save.b.forEach((b, i) => { b.tags = this.startTags(i, b.works === 'done'); b.buff = 0; }); }
+    if (save && save.policy.paint === undefined) { save.policy.paint = 0; save.hist = []; save.streets.forEach((q, i) => { q.k = this.startPaint(i); q.p = 0; }); save.cross?.forEach((c, i) => (c.k = clamp(this.startPaint(c.r) + h(i, 45) * 0.35))); }
     this.s = save ?? this.fresh();
     if (!save) this.s.b.forEach((b, i) => { b.consent = this.consentGoal(i); });
     if (save) save.b.forEach((b, i) => { this.homes[i] = HOMES.includes(b.kind) && b.build === 1 ? Math.max(1, Math.round((this.areas[i] * b.lv) / 95)) : 0; });
-    if (this.s.jn?.length !== this.net.junctions.length) this.s.jn = this.net.start(); this.s.cross ??= this.net.startCross(); this.s.jams ??= []; this.retraffic();
+    if (this.s.jn?.length !== this.net.junctions.length) this.s.jn = this.net.start(); this.s.cross ??= this.net.startCross().map((c, i) => ({ ...c, k: clamp(this.startPaint(c.r) + h(i, 45) * 0.35) })); this.s.jams ??= []; this.retraffic();
     if (!this.s.budget) { // a new city, or one saved before there were yearly budgets
       const p = this.s.policy as Policy & { reno?: number }, old = this.s as Save & { money?: number }; delete p.reno; delete old.money; delete this.s.since['reno' as keyof Policy]; p.roads = Math.min(2, p.roads);
       this.s.b.forEach((b, i) => { if (defs[i].shops) b.shops ??= defs[i].shops!.map((q) => q[2]); b.rich ??= clamp(this.richGoal(i) + (h(defs[i].id, 31) - 0.5) * 0.12); });
@@ -113,7 +116,30 @@ export class Sim {
       return { fill: 0.4 + h(i, 91) * 1.1, n, mode: 'street', works: 0, next: null, load: load[i], served: 0 };
     });
     const grid = (seed: number, lo: number, hi: number) => Array.from({ length: G * G }, (_, i) => lo + h(i, seed) * (hi - lo));
-    return { v: 2, jn: undefined as unknown as JState[], cross: undefined as unknown as Cross[], jams: [], streets: this.freshStreets(), since: {}, hist: [], day: 0, budget: undefined as unknown as Budget, past: [], grants: [], taken: {}, approval: 0.36, policy: { trucks: 2, roads: 1, greens: 1, balcony: 0, vacant: 0, graffiti: 0 }, b, bins, litter: grid(11, 0.25, 0.7), green: grid(13, 0.2, 0.55), notes: [] };
+    return { v: 2, jn: undefined as unknown as JState[], cross: undefined as unknown as Cross[], jams: [], streets: this.freshStreets(), since: {}, hist: [], day: 0, budget: undefined as unknown as Budget, past: [], grants: [], taken: {}, approval: 0.36, policy: { trucks: 2, roads: 1, paint: 0, greens: 1, balcony: 0, vacant: 0, graffiti: 0 }, b, bins, litter: grid(11, 0.25, 0.7), green: grid(13, 0.2, 0.55), notes: [] };
+  }
+
+  /** Paint wears on its own clock: some streets were done lately, some never again. */
+  private startPaint(i: number) { const r = this.map.roads[i]; if (!r) return 0; const s = [...(r.name ?? '')].reduce((a, c) => (a * 31 + c.charCodeAt(0)) | 0, r.name ? 11 : i * 19), v = h(s, 41); return v < 0.28 ? h(s, 42) * 0.06 : clamp((v < 0.8 ? 0.15 + h(s, 43) * 0.4 : 0.75 + h(s, 43) * 0.2) + (h(i, 44) - 0.5) * 0.12, 0.08); }
+  private lines(i: number) { const r = this.map.roads[i]; return !!r && !r.depot && r.c > 2 && (r.s ?? 'asphalt') === 'asphalt'; }
+  /** Whether a street has anything painted on it: lane lines or crossings. */
+  marked(i: number) { const r = this.map.roads[i]; return !!r && !r.depot && (this.lines(i) || this.s.cross.some((c) => c.r === i)); }
+  /** Paint left on one street, its crossings included. */
+  paintOf(i: number) { const own = this.s.cross.filter((c) => c.r === i && !c.t), w = this.lines(i) ? this.len[i] : 0, n = w + own.length * 15; return n ? ((this.s.streets[i].k * w) + own.reduce((a, c) => a + c.k * 15, 0)) / n : this.s.streets[i].k; }
+  paintAvg() { let a = 0, n = 0; this.s.streets.forEach((q, i) => { if (this.lines(i)) { a += q.k * this.len[i]; n += this.len[i]; } }); for (const c of this.s.cross) if (!c.t) { a += c.k * 15; n += 15; } return n ? a / n : 1; }
+  paintCost(i: number) { const r = this.map.roads[i]; return Math.max(1000, Math.round(((this.lines(i) ? this.len[i] * (r.c === 4 ? 9 : 5) : 0) + this.s.cross.filter((c) => c.r === i).length * 700) / 1000) * 1000); }
+  repaint(i: number): string | null { const q = this.s.streets[i]; if (q.t > 0 || q.p > 0) return 'A crew is already at work here.'; const e = this.pay(this.paintCost(i), `New markings, ${this.streetName(i)}`); if (e) return e; q.p = PAINT_DAYS; return null; }
+  repaintCrossing(i: number): string | null { const all = this.net.twins(this.s.cross[i], this.s.cross), e = this.pay(1000 * all.length, `Crossing repainted, ${this.streetName(this.s.cross[i].r)}`); if (e) return e; for (const c of all) c.k = 1; this.stale = true; return null; }
+  /** How far the painters have come along a street, 0 to 1, and where on it a crossing lies. */
+  painted(i: number) { const q = this.s.streets[i]; return q.p > 0 ? 1 - q.p / (PAINT_DAYS + 1) : 0; }
+  crossAt(c: Cross) { const p = this.map.roads[c.r].p; let at = 0, best = 0, bd = 1e9; for (let i = 1; i < p.length; i++) { const l = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]) || 0.01, u = clamp(((c.x - p[i - 1][0]) * (p[i][0] - p[i - 1][0]) + (c.z - p[i - 1][1]) * (p[i][1] - p[i - 1][1])) / l, 0, l), d = Math.hypot(p[i - 1][0] + ((p[i][0] - p[i - 1][0]) * u) / l - c.x, p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * u) / l - c.z); if (d < bd) { bd = d; best = at + u; } at += l; } return best / (at || 1); }
+  private endPaint(i: number) { const q = this.s.streets[i]; q.p = 0; q.k = 1; for (const c of this.s.cross) if (c.r === i) c.k = 1; this.stale = true; }
+  private paintDay() {
+    const s = this.s, crew = s.policy.paint, wear = (i: number) => (0.25 + 0.75 * clamp(this.net.roadQ[i] / 700)) / 800;
+    s.streets.forEach((q, i) => { if (i >= this.map.roads.length) return; if (q.p > 0) { if (--q.p <= 0) this.endPaint(i); } else if (!q.t) q.k = Math.max(0, q.k - wear(i)); });
+    for (const c of s.cross) if (!c.t) c.k = Math.max(0, c.k - wear(c.r) * 1.25);
+    if (crew && s.day % 2 === 0) { const c = s.cross.filter((q) => !q.t && q.k < 0.5 && !s.streets[q.r].t).sort((a, b) => a.k - this.net.roadQ[a.r] / 2000 - b.k + this.net.roadQ[b.r] / 2000)[0]; if (c) for (const q of this.net.twins(c, s.cross)) q.k = 1; }
+    if (crew > 1 && s.day % 3 === 0) { let b = -1, v = 0; s.streets.forEach((q, i) => { if (!this.lines(i) || q.t || q.p || q.k > 0.5) return; const w = 0.6 - q.k + this.map.roads[i].c * 0.1; if (w > v) { v = w; b = i; } }); if (b >= 0) s.streets[b].p = PAINT_DAYS; }
   }
 
   private freshStreets(): StreetState[] {
@@ -121,10 +147,10 @@ export class Sim {
     const roads = this.map.roads.map((r, i): StreetState => {
       const s = name(r.name) + (r.name ? 0 : i * 17), base = r.name ? 0.15 + h(s, 1) * 0.65 : h(i, 2) * 0.8; // one street, mostly one state
       const c = r.q ?? clamp(base + (h(i, 3) - 0.5) * 0.3 + (r.c === 4 ? 0.12 : 0)), k = h(s, 4);
-      return { c, w: clamp(0.08 + h(s, 5) * 0.72 + (h(i, 6) - 0.5) * 0.3), m: k < 0.42 ? 0 : k < 0.6 ? 1 : k < 0.8 ? 2 : k < 0.92 ? 4 : 3, t: 0 };
+      return { c, w: clamp(0.08 + h(s, 5) * 0.72 + (h(i, 6) - 0.5) * 0.3), m: k < 0.42 ? 0 : k < 0.6 ? 1 : k < 0.8 ? 2 : k < 0.92 ? 4 : 3, t: 0, k: this.startPaint(i), p: 0 };
     });
     const mat: Partial<Record<Surf, number>> = { tiles: 0, asphalt: 2, dirt: 3, concrete: 4, sett: 1 };
-    const foot = this.map.foot.map((f, i): StreetState => { const k = h(i, 7), m = f.s ? (f.s === 'tiles' && k < 0.35 ? 1 : mat[f.s]!) : k < 0.4 ? 2 : k < 0.7 ? 4 : 3; return { c: 0, w: 0.1 + h(i, 8) * 0.75, m, t: 0 }; });
+    const foot = this.map.foot.map((f, i): StreetState => { const k = h(i, 7), m = f.s ? (f.s === 'tiles' && k < 0.35 ? 1 : mat[f.s]!) : k < 0.4 ? 2 : k < 0.7 ? 4 : 3; return { c: 0, w: 0.1 + h(i, 8) * 0.75, m, t: 0, k: 0, p: 0 }; });
     return [...roads, ...foot];
   }
   streetName(i: number) { return this.map.roads[i]?.name ?? (i < this.map.roads.length ? (this.map.roads[i].depot ? 'Trolleybus depot' : this.map.roads[i].aisle ? 'Car park' : 'Yard alley') : 'Footpath'); }
@@ -132,7 +158,7 @@ export class Sim {
   resurfaceCost(i: number) { return Math.max(2000, Math.round((this.len[i] * (this.map.roads[i]?.w ?? 1.5) * 38) / 1000) * 1000); }
   /** Dig a street up now; it is torn open for about a month and then it is new. */
   resurface(i: number): string | null {
-    const s = this.s.streets[i]; if (s.t > 0) return 'Already dug up.';
+    const s = this.s.streets[i]; if (s.t > 0) return 'Already dug up.'; if (s.p > 0) return 'The markings are being painted.';
     const e = this.pay(this.resurfaceCost(i), `New asphalt, ${this.streetName(i)}`); if (e) return e;
     s.t = WORKS_DAYS; return null;
   }
@@ -211,7 +237,7 @@ export class Sim {
   notice(key: 'balcony' | 'vacant') { const s = this.s.since[key]; return s ? Math.max(0, NOTICE - (this.s.day - s.day)) : 0; }
   metrics(): Record<keyof Policy, number> {
     const s = this.s, old = s.b.filter((b) => (b.kind === 'panel' || b.kind === 'brick') && b.build === 1);
-    return { trucks: s.bins.filter((b) => b.fill > 1).length / s.bins.length, roads: this.streetAvg(), greens: s.green.reduce((a, b) => a + b, 0) / s.green.length, balcony: old.reduce((a, b) => a + b.chaos, 0) / old.length, vacant: s.b.filter((b) => b.derelict).length / Math.max(1, s.b.filter((b) => b.kind === 'house').length), graffiti: this.tagAvg() };
+    return { trucks: s.bins.filter((b) => b.fill > 1).length / s.bins.length, roads: this.streetAvg(), paint: this.paintAvg(), greens: s.green.reduce((a, b) => a + b, 0) / s.green.length, balcony: old.reduce((a, b) => a + b.chaos, 0) / old.length, vacant: s.b.filter((b) => b.derelict).length / Math.max(1, s.b.filter((b) => b.kind === 'house').length), graffiti: this.tagAvg() };
   }
   /** Share of reachable wall under paint, weighted by how exposed it is. */
   tagAvg() { let a = 0, n = 0; this.s.b.forEach((b, i) => { const w = this.prone(i); a += b.tags * w; n += w; }); return a / n; }
@@ -236,6 +262,7 @@ export class Sim {
     const s = this.s, top = <T>(a: T[], f: (x: T, i: number) => number) => a.reduce((m, x, i) => { const v = f(x, i); return v > m[0] ? [v, i] : m; }, [-Infinity, 0])[1], mid = (i: number) => -Math.hypot(...this.pos[i]) / 2000;
     if (key === 'trucks') return { bin: top(s.bins, (b) => b.fill) };
     if (key === 'roads') return { street: top(this.map.roads, (r, i) => (r.c < 2 || this.len[i] < 40 ? -9 : (s.streets[i].t > 0 ? 5 : 0) - s.streets[i].c)) };
+    if (key === 'paint') return { street: top(this.map.roads, (r, i) => (!this.lines(i) || this.len[i] < 40 ? -9 : (s.streets[i].p > 0 ? 5 : 0) - s.streets[i].k + r.c * 0.1)) };
     if (key === 'greens') return { b: top(s.b, (b, i) => (b.kind === 'panel' ? 1 + mid(i) : -9)) };
     if (key === 'balcony') return { b: top(s.b, (b, i) => (b.kind === 'panel' && b.works === 'none' ? b.chaos + mid(i) : -9)) };
     if (key === 'graffiti') return { b: top(s.b, (b, i) => (b.build === 1 && b.kind !== 'garage' ? b.tags + b.buff * 0.3 + mid(i) : -9)) };
@@ -277,7 +304,7 @@ export class Sim {
   // ---- dev mode: jump over waiting. Each skip runs the same code that would have ended the stage. ----
   /** What can be skipped at one place right now. */
   skips(p: { jn: number } | { cross: number } | { b: number } | { street: number } | { bin: number } | { land: unknown }): [string, () => string | null][] {
-    if ('street' in p) return this.s.streets[p.street].t > 0 ? [['Finish the resurfacing', () => { this.openStreet(p.street); return null; }]] : [];
+    if ('street' in p) return this.s.streets[p.street].t > 0 ? [['Finish the asphalt', () => { this.openStreet(p.street); return null; }]] : this.s.streets[p.street].p > 0 ? [['Finish the markings', () => { this.endPaint(p.street); return null; }]] : [];
     if ('bin' in p) return this.s.bins[p.bin].works > 0 ? [['Finish the works', () => { this.openSite(p.bin); return null; }]] : [];
     if ('jn' in p) return this.s.jn[p.jn].t > 0 ? [['Finish the works', () => { this.openJunction(p.jn); this.retraffic(); return null; }]] : [];
     if ('cross' in p) return this.s.cross[p.cross]?.t > 0 ? [['Finish the works', () => { for (const c of this.net.twins(this.s.cross[p.cross], this.s.cross)) c.t = 0; this.retraffic(); return null; }]] : [];
@@ -295,7 +322,7 @@ export class Sim {
   /** Finishes everything already being built or repaired. Approvals and tenders are left alone. */
   finishWorks() {
     let n = 0; this.s.jn.forEach((q, j) => { if (q.t > 0) { this.openJunction(j); n++; } }); for (const c of this.s.cross) if (c.t > 0) { c.t = 0; n++; } this.retraffic(); const go = (p: Parameters<Sim['skips']>[0]) => { for (const [, f] of this.skips(p)) { f(); n++; } };
-    this.s.streets.forEach((q, i) => { if (q.t > 0) go({ street: i }); }); this.s.bins.forEach((q, i) => { if (q.works > 0) go({ bin: i }); });
+    this.s.streets.forEach((q, i) => { if (q.t > 0) go({ street: i }); if (q.p > 0) go({ street: i }); }); this.s.bins.forEach((q, i) => { if (q.works > 0) go({ bin: i }); });
     this.s.b.forEach((b, i) => { if (b.build < 0) go({ b: i }); if (b.build < 1 || b.works === 'works') go({ b: i }); }); return n;
   }
   testMoney(n: number) { this.s.budget.grants += n; this.note(`Dev mode: €${Math.round(n / 1000).toLocaleString('en')}k added.`); }
@@ -334,7 +361,7 @@ export class Sim {
   /** The crossings that would be painted for a click here: both sides of a divided street. */
   crossingPlan(x: number, z: number, road: number): Cross[] {
     const c = this.net.place(x, z, 30, road); if (!c) return []; const name = this.map.roads[c.r].name, all = [c];
-    if (name) this.map.roads.forEach((r, k) => { if (k === c.r || r.name !== name || r.c < 2) return; for (let i = 1; i < r.p.length; i++) { const [a, b] = [r.p[i - 1], r.p[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l; if (Math.abs(tx * c.tx + tz * c.tz) < 0.9) continue; const den = tx * c.tx + tz * c.tz, u = ((c.x - a[0]) * c.tx + (c.z - a[1]) * c.tz) / den, X = a[0] + tx * u, Z = a[1] + tz * u; if (u >= 0 && u <= l && Math.hypot(X - c.x, Z - c.z) < 30 && all.every((q) => Math.hypot(q.x - X, q.z - Z) > 4)) all.push({ x: X, z: Z, tx, tz, w: r.w, r: k, t: 0 }); } });
+    if (name) this.map.roads.forEach((r, k) => { if (k === c.r || r.name !== name || r.c < 2) return; for (let i = 1; i < r.p.length; i++) { const [a, b] = [r.p[i - 1], r.p[i]], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, tx = (b[0] - a[0]) / l, tz = (b[1] - a[1]) / l; if (Math.abs(tx * c.tx + tz * c.tz) < 0.9) continue; const den = tx * c.tx + tz * c.tz, u = ((c.x - a[0]) * c.tx + (c.z - a[1]) * c.tz) / den, X = a[0] + tx * u, Z = a[1] + tz * u; if (u >= 0 && u <= l && Math.hypot(X - c.x, Z - c.z) < 30 && all.every((q) => Math.hypot(q.x - X, q.z - Z) > 4)) all.push({ x: X, z: Z, tx, tz, w: r.w, r: k, t: 0, k: 1 }); } });
     return all.filter((q) => !this.s.cross.some((o) => Math.hypot(o.x - q.x, o.z - q.z) < 12));
   }
   addCrossing(x: number, z: number, road: number): string | null {
@@ -359,7 +386,7 @@ export class Sim {
     this.wasteDay();
 
     // Streets and greenery drift slowly toward what the budget supports.
-    this.streetsDay();
+    this.paintDay(); this.streetsDay();
     const greenT = [0.05, 0.4, 0.72, 1][p.greens];
     for (let i = 0; i < G * G; i++) {
       s.green[i] += (greenT - s.green[i]) * 0.006 * (0.5 + h(i, 6));
@@ -383,7 +410,7 @@ export class Sim {
     if (crew) s.b.map((b, i): [number, number] => [b.tags + b.buff * (crew > 3 ? 0.5 : 0), i]).filter(([v]) => v > 0.12).sort((a, b) => b[0] - a[0]).slice(0, crew).forEach(([, i]) => { const b = s.b[i]; b.buff = crew > 3 ? 0 : Math.min(1, Math.max(b.buff, b.tags)); b.tags = 0; });
   }
 
-  private openStreet(i: number) { const q = this.s.streets[i]; q.t = 0; q.c = 1; q.w = 1; if (q.m === 3 || q.m === 4) q.m = h(i, this.s.day) < 0.6 ? 0 : 1; }
+  private openStreet(i: number) { const q = this.s.streets[i]; q.t = 0; q.c = 1; q.w = 1; if (q.m === 3 || q.m === 4) q.m = h(i, this.s.day) < 0.6 ? 0 : 1; q.k = 0; for (const c of this.s.cross) if (c.r === i) c.k = 0; if (this.marked(i)) q.p = PAINT_DAYS; /* markings come last */ }
   private streetsDay() {
     const s = this.s, p = s.policy.roads, n = this.map.roads.length, open: number[] = [];
     s.streets.forEach((q, i) => {

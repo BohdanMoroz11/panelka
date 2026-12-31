@@ -39,7 +39,7 @@ async function main() {
   const sf = new Surface(map), owners = new Owners(map, sf), lamps = lampSpots(map, occ).filter(([x, z]) => sf.near(sf.road, x, z) > 0.25 && sf.near(sf.tram, x, z) > 0.2), shops = map.buildings.flatMap((b) => (b.shops ?? []).filter((q) => q[2] !== 'vacant').map(([e, u]): [number, number] => { const q = b.p[e], o = b.p[(e + 1) % b.p.length], l = Math.hypot(o[0] - q[0], o[1] - q[1]), tx = (o[0] - q[0]) / l, tz = (o[1] - q[1]) / l; return [q[0] + tx * u + tz * 1.8, q[1] + tz * u - tx * 1.8]; })), ground = makeGround(map, lamps, sf, owners, shops); scene.add(ground.mesh, ground.root, ground.marks, boundary());
   await progress(0.2, 'Planting lindens…');
   const props = furniture(map, occ, lamps, ground); const cables = wires(map, occ, lamps, props); scene.add(cables); mesh(props.settle(sf.y.bind(sf)).geometry()); mesh(ramps(map, sf, null).geometry(), false); for (const b of industry(map, occ)) mesh(b.settle(sf.y.bind(sf)).geometry()); const plants = trees(map, occ, ground, sf); scene.add(plants); const parked = parkedCars(map, occ, sim, sf); scene.add(parked, horizon()); mesh(fences(map, occ, sf).settle(sf.y.bind(sf)).geometry());
-  const works = mesh(roadworks(map, sim).geometry()); let worksKey = ''; const digKey = () => sim.s.streets.reduce((a, q, i) => (q.t > 0 ? a + i + ':' + Math.ceil(q.t / 4) + ' ' : a), '');
+  const works = mesh(roadworks(map, sim).geometry()); let worksKey = ''; const digKey = () => sim.s.streets.reduce((a, q, i) => (q.t > 0 ? a + i + ':' + Math.ceil(q.t / 4) + ' ' : q.p > 0 ? a + i + 'p' + q.p + ' ' : a), '');
 
   const N = map.buildings.length, mains: THREE.Mesh[] = [], details: THREE.Mesh[] = [], keys: string[] = [];
   const build = (i: number) => {

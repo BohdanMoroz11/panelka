@@ -22,7 +22,7 @@ The pale model city beyond the green line is outside your district.
 
 ## What is real and what is made up
 
-Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, traffic volumes, priority signs, budgets, most property owners and every shop sign are invented by the game. It makes no claim about any real building.
+Building footprints, streets, tram tracks, crossings, shop locations and most garbage container spots come from OpenStreetMap, as do many floor counts. Building condition, street condition, house yards and the paths to them, storage lots, graffiti, some shops, balconies, abandoned houses, traffic volumes, priority signs, the state of road markings, budgets, most property owners and every shop sign are invented by the game. It makes no claim about any real building.
 
 ## How it fits together
 
