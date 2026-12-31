@@ -17,12 +17,13 @@ import { Fleet } from './buses.ts';
 import { Riders } from './riders.ts';
 import { Stops } from './stops.ts';
 import { BusLayer } from './buslayer.ts';
+import { Sound } from './sound.ts';
 import { boundary, horizon, Sky } from './sky.ts';
 import { Controls } from './controls.ts';
 import { SERVE_STEPS, TAX_STEPS, UI, WAIT_STEPS, type Layer, type Pick } from './ui.ts';
 
 const KEY = 'panelka-save-2', SPEED = [0, 0, 0.1, 0.4, 1.5]; // days per second: at 1x a year takes an hour
-const DEV_KEY = 'panelka-dev', DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
+const DEV_KEY = 'panelka-dev', SOUND_KEY = 'panelka-sound', DAY_LENGTH = 720; // seconds for the sun to go round; independent from the calendar
 
 const $ = (id: string) => document.getElementById(id)!;
 const progress = async (f: number, msg?: string) => { $('loadbar').style.width = f * 100 + '%'; if (msg) $('loadmsg').textContent = msg; await new Promise((r) => setTimeout(r)); };
@@ -64,6 +65,8 @@ async function main() {
 
   const jpins = new THREE.InstancedMesh(pinGeo, new THREE.MeshBasicMaterial({ fog: false }), sim.net.junctions.length); jpins.frustumCulled = jpins.visible = false; scene.add(jpins); sim.net.junctions.forEach((_, i) => jpins.setColorAt(i, new THREE.Color()));
 
+  const sound = new Sound({ map, sim, occ, ground, traffic, people, fleet, trees: plants.userData.spots }); try { const v = JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null'); if (v && Number.isFinite(v.volume)) { sound.on = !!v.on; sound.volume = Math.max(0, Math.min(1, v.volume)); } } catch { /* default loudness */ }
+  const loud = (on: boolean, volume: number) => { sound.set(on, volume); ui.setSound(on, volume); try { localStorage.setItem(SOUND_KEY, JSON.stringify({ on, volume })); } catch { /* not remembered, still works */ } };
   const ctl = new Controls(cam, renderer.domElement, occ); ctl.ground = (x, z) => sf.y(x, z); cam.position.set(-40, 210, 390); ctl.map.target.set(20, 0, 60);
   let speed = 2, last = 2, hour = 9.5, hold = false;
   // What you clicked glows a little: the ground shader lights streets, these two light buildings and container sites.
@@ -96,14 +99,14 @@ async function main() {
     speed: setSpeed, hour: (h) => { hold = h !== null; if (h !== null) hour = h % 24; }, walk: () => (ctl.walking ? ctl.leave() : ctl.enter()), close: () => select(null), waiting: (id) => riders.count(id), changed: () => ui.update(speed, hour, ctl.walking),
     layer: (l) => { layer = l; drawLayer(); }, go, show: (k) => go(sim.example(k)),
     reset: () => { wiped = true; localStorage.removeItem(KEY); location.reload(); },
-    skip, dev: (on) => { try { localStorage.setItem(DEV_KEY, on ? '1' : ''); } catch { /* not remembered, still works */ } },
+    sound: loud, skip, dev: (on) => { try { localStorage.setItem(DEV_KEY, on ? '1' : ''); } catch { /* not remembered, still works */ } },
   }, (() => { try { return !!localStorage.getItem(DEV_KEY); } catch { return false; } })());
-  let wiped = false; const store = () => { if (!wiped) try { localStorage.setItem(KEY, JSON.stringify(sim.s)); } catch { /* storage full or blocked: keep playing */ } };
+  ui.setSound(sound.on, sound.volume); let wiped = false; const store = () => { if (!wiped) try { localStorage.setItem(KEY, JSON.stringify(sim.s)); } catch { /* storage full or blocked: keep playing */ } };
   addEventListener('pagehide', store); setInterval(store, 15000);
   ctl.onMode = () => { document.body.classList.toggle('walking', ctl.walking); (cables.material as THREE.LineBasicMaterial).opacity = ctl.walking ? 0.75 : 0.3; }; ctl.onMode();
   addEventListener('keydown', (e) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return;
-    if (e.code === 'Tab') { e.preventDefault(); ctl.walking ? ctl.leave() : ctl.enter(); } else if (e.code === 'Space' && !e.repeat) setSpeed(speed ? 0 : last); else if (e.code === 'KeyF' && ctl.walking) ui.act(); else if (/^Digit[1-4]$/.test(e.code)) setSpeed(+e.code[5]); else if (e.code === 'Escape' && !ctl.walking) select(null);
+    if (e.code === 'Tab') { e.preventDefault(); ctl.walking ? ctl.leave() : ctl.enter(); } else if (e.code === 'Space' && !e.repeat) setSpeed(speed ? 0 : last); else if (e.code === 'KeyM' && !e.repeat) loud(!sound.on, sound.volume || 0.7); else if (e.code === 'KeyF' && ctl.walking) ui.act(); else if (/^Digit[1-4]$/.test(e.code)) setSpeed(+e.code[5]); else if (e.code === 'Escape' && !ctl.walking) select(null);
   });
 
   const ray = new THREE.Raycaster(); let down = [0, 0];
@@ -146,14 +149,14 @@ async function main() {
     const d = sim.date, doy = (d.getTime() - Date.UTC(d.getUTCFullYear(), 0, 0)) / 864e5; let r = 130;
     if (ctl.walking) focus.copy(cam.position); else { focus.copy(ctl.map.target); r = Math.min(620, Math.max(130, cam.position.distanceTo(focus) * 1.05)); } r = Math.round(r / 40) * 40;
     sky.update(hour, doy, focus, r, cam.position);
-    if (speed) { riders.update(dt, hour, cam.position); fleet.update(dt, hour, cam.position, riders); traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position, hour); people.update(dt, time, sky.night, cam.position, sim, traffic); } street.update(traffic); fleet.draw(cam.position);
+    if (speed) { riders.update(dt, hour, cam.position); fleet.update(dt, hour, cam.position, riders); traffic.update(dt, sim, ctl.walking ? cam.position : null, cam.position, hour); people.update(dt, time, sky.night, cam.position, sim, traffic); } street.update(traffic); fleet.draw(cam.position); sound.update(dt, { hour, night: sky.night, day: doy, walking: ctl.walking, running: speed > 0, cam, target: ctl.map.target });
     slow += dt; if (slow > 0.25) {
       slow = 0; stops.update(); ui.update(speed, hour, ctl.walking); drawLayer(); for (let i = 0; i < N; i++) { const q = Math.hypot(sim.pos[i][0] - cam.position.x, sim.pos[i][1] - cam.position.z, cam.position.y); details[i].visible = q < 480; details[i].castShadow = q < 170; }
       for (const t of ground.root.children as THREE.Mesh[]) if (t.userData.lod) t.visible = t.geometry.boundingSphere!.center.distanceTo(cam.position) < 165 === (t.userData.lod === 'near');
       for (const t of parked.children as THREE.InstancedMesh[]) if (t.userData.lod) { const near = t.boundingSphere!.center.distanceTo(cam.position) < 95; t.visible = near === (t.userData.lod === 'near'); }
       const wk = digKey(); if (wk !== worksKey) { worksKey = wk; works.geometry.dispose(); works.geometry = roadworks(map, sim).geometry(); }
       for (const t of plants.children as THREE.InstancedMesh[]) if (t.userData.small) t.visible = t.boundingSphere!.center.distanceTo(cam.position) < 190;
-      if (ctl.walking) ui.setHint(edge() < 14 ? 'Edge of your district' : streetName(), 'WASD walk, Shift run, click to inspect, F to act, Tab to go up'); else ui.setHint('', 'Drag to move, right-drag to turn, scroll to zoom, click anything to inspect');
+      if (ctl.walking) ui.setHint(edge() < 14 ? 'Edge of your district' : streetName(), 'WASD walk, Shift run, click to inspect, F to act, M sound, Tab to go up'); else ui.setHint('', 'Drag to move, right-drag to turn, scroll to zoom, click anything to inspect');
       pins.visible = !ctl.walking && layer !== 'traffic' && layer !== 'buses'; jpins.visible = !ctl.walking && layer === 'traffic'; const s = Math.min(3.2, Math.max(0.7, cam.position.distanceTo(ctl.map.target) / 130)); sim.s.bins.forEach((b, i) => { pins.setMatrixAt(i, m4.makeScale(s, s, s).setPosition(map.bins[i].x, 4 + s * 2, map.bins[i].z)); pins.setColorAt(i, col.set(b.works > 0 ? '#5b8fc0' : b.fill > 1 ? '#c0392b' : b.fill > 0.7 ? '#d9992b' : '#4b9a68')); }); pins.instanceMatrix.needsUpdate = true; pins.instanceColor!.needsUpdate = true; pins.computeBoundingSphere();
       busMap.update(!ctl.walking && layer === 'buses', s, ui.draft);
       if (jpins.visible) { sim.net.junctions.forEach((J, i) => { const k = J.in.length > 1 ? s * 1.15 : 0; jpins.setMatrixAt(i, m4.makeScale(k, k, k).setPosition(J.x, 6 + s * 2, J.z)); jpins.setColorAt(i, col.set(sim.s.jn[i].t > 0 ? '#5b8fc0' : WAIT_STEPS.find(([m]) => sim.net.jWait[i] < m)![1])); }); jpins.instanceMatrix.needsUpdate = jpins.instanceColor!.needsUpdate = true; jpins.computeBoundingSphere(); }
@@ -169,6 +172,6 @@ async function main() {
   renderer.setAnimationLoop((t) => { clock.update(t); const dt = clock.getDelta(); pace(dt); step(Math.min(0.05, dt)); });
 
   // Handy from the browser console, and used by the screenshot tool.
-  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, fleet, riders, stops, select, step, sf, owners, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip, go } });
+  Object.assign(window, { game: { sim, ctl, renderer, scene, traffic, people, fleet, riders, stops, sound, trees: plants.userData.spots, select, step, sf, owners, ground, occ, parked: parked.userData.list, map, setSpeed, setHour: (h: number | null) => { hold = h !== null; if (h !== null) hour = h; }, skip, go } });
 }
 main().catch((e) => { console.error(e); $('loadmsg').textContent = 'Could not start: ' + (e instanceof Error ? e.message : e); });

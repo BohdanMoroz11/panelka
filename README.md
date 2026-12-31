@@ -16,7 +16,7 @@ npm run dev
 ```
 
 Open http://localhost:5173. Drag to move, right-drag to turn, scroll to zoom, click anything to inspect it.
-**Tab** drops you onto the street (WASD, Shift to run, F to act on what you clicked). Space pauses. 1 is "Just live": people, traffic and daylight carry on while the calendar, and with it every building and street, stands still. 2 to 4 run the calendar.
+**Tab** drops you onto the street (WASD, Shift to run, F to act on what you clicked). Space pauses. M turns the sound off and on. 1 is "Just live": people, traffic and daylight carry on while the calendar, and with it every building and street, stands still. 2 to 4 run the calendar.
 **Dev mode**, a switch at the bottom of the left panel, lets you skip approvals, works and time, and add money, for testing.
 The pale model city beyond the green line is outside your district.
 
@@ -38,7 +38,12 @@ Building footprints, streets, tram tracks, crossings, shop locations and most ga
 - `src/control.ts`: traffic lights, signs, stop lines and crossings on the street.
 - `src/traffic.ts`, `src/people.ts`: everything that moves. Cars drive real trips from `net.ts`, obey lights and signs, and stop for people.
 - `src/transit.ts`: buses as numbers: stops, lines, routes, who rides, tickets and costs. `src/buses.ts` drives them, `src/riders.ts` gets people on and off, `src/busmodels.ts` builds the four models, `src/stops.ts` the shelters, `src/buslayer.ts` the bus map. `node tools/buses.mjs <dir> 5 board turn depot` watches them for five minutes and takes pictures.
+- `src/sound.ts`: everything you hear, placed where it comes from and dulled by the buildings in between. `src/noise.ts` generates tyres, wind and footsteps; the rest are recordings cut by `npm run sounds` from the list in `tools/sounds.config.mjs`. `node tools/listen.mjs <dir>` records what you would hear in eight places of the city.
 - With the dev server running, `node tools/playtest.mjs` plays the game with real input and `node tools/shots.mjs <dir> <scene>` takes screenshots. Both expect Chrome on macOS.
+
+## Sound licence
+
+The recordings in `public/sounds` come from Wikimedia Commons and keep their own licences: public domain, CC0, CC BY or CC BY-SA. Authors and links are in [CREDITS.md](public/sounds/CREDITS.md).
 
 ## Data licence
 

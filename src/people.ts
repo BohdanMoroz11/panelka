@@ -20,7 +20,7 @@ const NEAR = 34, MAXNEAR = 60;
 
 export class People {
   root = new THREE.Group(); private kinds: Kind[] = []; peds: Ped[] = []; readonly g: Graph; private occ: Occupancy; private gr: Ground;
-  private birds: THREE.InstancedMesh; private wings: THREE.InstancedMesh; private flocks: { x: number; z: number; fly: number; tx: number; tz: number }[] = [];
+  private birds: THREE.InstancedMesh; private wings: THREE.InstancedMesh; readonly flocks: { x: number; z: number; fly: number; tx: number; tz: number }[] = [];
   constructor(map: CityMap, occ: Occupancy, gr: Ground, benches: P[]) {
     this.occ = occ; this.gr = gr;
     this.g = Graph.build([...map.foot.map((f) => ({ ...f, c: 1 })), ...map.roads.filter((r) => r.c <= 3 && !r.depot).map((r) => ({ n: r.n, p: r.p, w: r.w, c: r.c + 1 }))]);

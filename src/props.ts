@@ -128,7 +128,7 @@ export function trees(map: CityMap, occ: Occupancy, gr: Ground, sf: Surface): TH
   const bushes: [number, number, number][] = [], tufts: [number, number, number][] = [];
   for (let i = 0; i < 60000 && tufts.length < 15000; i++) { const x = (h(i, 71) - 0.5) * 1010, z = (h(i, 72) - 0.5) * 1010, k = gr.kind(x, z); if (k.road || k.walk || k.hard || occ.at(x, z) >= 0) continue; if (bushes.length < 1700 && h(i, 73) < 0.16 && occ.near(x, z, 4.5) && !occ.near(x, z, 1.6) && sf.near(sf.road, x, z) > 2.8 && sf.near(sf.lot, x, z) > 1) bushes.push([x, z, 0.6 + h(i, 74) * 0.7]); else tufts.push([x, z, 0.6 + h(i, 75) * 0.9]); }
   scatter(bush(), bushes, true); for (const k of [0, 1, 2]) scatter(tuft(k), tufts.filter((_, i) => (i % 7 < 4 ? 0 : i % 7 < 6 ? 1 : 2) === k), false);
-  return root;
+  root.userData.spots = spots; return root;
 }
 
 /** Everything parked: marked bays and kerbsides. Detailed models up close, simple ones far away. */
