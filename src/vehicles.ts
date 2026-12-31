@@ -1,4 +1,4 @@
-// Cars and trolleybuses. A vehicle is two shells of stacked outlines (body, cabin) with lights, seams and trim laid onto their curves.
+// Cars and the garbage truck. A vehicle is two shells of stacked outlines (body, cabin) with lights, seams and trim laid onto their curves.
 import * as THREE from 'three';
 import { Builder, Frame, M, rgb, type V3 } from './builder.ts';
 import { cityMaterial } from './material.ts';
@@ -52,8 +52,10 @@ export const carType = (r: number) => (r < 0.33 ? 0 : r < 0.56 ? 1 : r < 0.64 ? 
 
 let hubs: [number, number, number, number, number][] = [];
 /** Remembers which vertices belong to which wheel, so the shader can turn them. */
-function wheel(b: Builder, x: number, z: number, r: number, width: number, spokes: number, far: boolean, chrome = false) { const from = b.n; rim(b, x, z, r, width, spokes, far, chrome); hubs.push([from, b.n, x, r, z]); }
-function finish(b: Builder): THREE.BufferGeometry { const g = b.geometry(), a = new Float32Array(b.n * 3); for (const [i, j, x, y, z] of hubs) for (let k = i; k < j; k++) a.set([x, y, z], k * 3); hubs = []; g.setAttribute('aHub', new THREE.BufferAttribute(a, 3)); return g; }
+export function wheel(b: Builder, x: number, z: number, r: number, width: number, spokes: number, far: boolean, chrome = false) { const from = b.n; rim(b, x, z, r, width, spokes, far, chrome); hubs.push([from, b.n, x, r, z]); }
+/** Wheel centres for every vertex added since the last call. */
+export function takeHubs(n: number) { const a = new Float32Array(n * 3); for (const [i, j, x, y, z] of hubs) for (let k = i; k < j; k++) a.set([x, y, z], k * 3); hubs = []; return a; }
+function finish(b: Builder): THREE.BufferGeometry { const g = b.geometry(); g.setAttribute('aHub', new THREE.BufferAttribute(takeHubs(b.n), 3)); return g; }
 /** Paint and glass like everything else, but with wheels that roll and steer: aDrive is metres driven and steering angle. */
 export function vehicleMaterial(): THREE.Material {
   const m = cityMaterial(), base = m.onBeforeCompile; m.shadowSide = THREE.DoubleSide; // bodies are open underneath
@@ -151,26 +153,6 @@ function build(c: Spec, far: boolean): THREE.BufferGeometry {
   if (c.van) { const p = end(-1, 0, 0.8, 0.004); b.box(p[0], 0.5, 0, 0.01, 0.72, 0.014, D); b.box(a1 - 0.005, 1.24, 0, 0.03, 0.88, 0.014, D); for (const s of [0.42, -0.42]) b.box(a1 + 0.0, 1.45, s, 0.05, 0.5, 0.56, D, M.carGlass); }
   else { patch(tail, [[-w * 0.6, c.tail - 0.42], [w * 0.6, c.tail - 0.42], [w * 0.6, c.tail - 0.412], [-w * 0.6, c.tail - 0.412]], D, 0, 0.006, 10, 1); }
   if (c.taxi) { shell(b, [[0.1, 0.3, 0], [0.1, 0.3, 0.11], [0.05, 0.25, 0.15], [0.001, 0.001, 0.15]].map(([x, z, y]) => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([p, q]): V3 => [-0.28 + p * x, c.roof + 0.0 + y, q * z])), () => [rgb('#fff3c4'), 0], true); for (const s of [1, -1]) for (let i = 0; i < 18; i++) for (const k of [0, 1]) if ((i + k) % 2) { const x = -0.9 + i * 0.11, q = (dx: number, dy: number) => flank(x + dx, 0.6 + k * 0.055 + dy, s, 0.006); s > 0 ? b.quad(q(0, 0), q(0.11, 0), q(0.11, 0.055), q(0, 0.055), D) : b.quad(q(0.11, 0), q(0, 0), q(0, 0.055), q(0.11, 0.055), D); } }
-  return finish(b);
-}
-
-/** Twelve metres of city bus. Trolleybuses carry their poles tied down. Front is +x, doors on the kerb side (+z). */
-export function busGeometry(kind: 'trolley' | 'bus', far = false): THREE.BufferGeometry {
-  const b = new Builder(); b.dirt = kind === 'trolley' ? 0.35 : 0.15; const Y = kind === 'trolley' ? rgb('#d9a21c') : rgb('#c8202a'), C = rgb('#ece8dc'), L = 6, w = 1.26, wr = 0.48, ax = [3.45, -2.75], ra = 0.56, low = 0.3, H = 3.0;
-  const arch = (x: number) => { let y = 0; for (const a of ax) { const d = Math.abs(x - a); if (d < ra) y = wr + Math.sqrt(ra * ra - d * d); } return y; };
-  const doors: [number, number][] = [[5.35, 4.2], [0.85, -0.5], [-4.05, -5.3]], xs = new Set<number>([2.45, 1.6, -1.55, -3.75]); for (const [p, q] of doors) { xs.add(p); xs.add(q); } for (const a of ax) for (const t of far ? [1.01, 0.99, 0.5] : [1.012, 0.999, 0.92, 0.72, 0.42, 0]) { xs.add(a + ra * t); xs.add(a - ra * t); }
-  const S = [...xs].sort((p, q) => q - p), st: St[] = [['F', 0], ['F', 0.5], ['F', 1], ['c', 0.35], ['c', 0.7], ['c', 1], ...S.map((x): St => ['S', x]), ['C', 1], ['C', 0.5], ['R', 1], ['R', 0]], n = st.length, col = (j: number) => (j < n - 1 ? n - 2 - j : j - n + 1);
-  const LV: [number, number, number][] = [[low, 0.05, 0.03], [0.42, 0, 0], [0.95, 0, 0], [1.12, 0, 0], [1.2, 0.0, 0.004], [2.5, 0.12, 0.03], [2.58, 0.13, 0.035], [2.86, 0.2, 0.075], [H, 0.34, 0.2]];
-  const rows = LV.map(([y, f, dw]) => ring(st.map((s): V3 => { const [x, z] = place(s, { f: L - f, r: -L + f * 0.3, w: w - dw, bow: 0.12, cr: 0.3 }); return [x, s[0] === 'S' ? Math.max(y, y < 1.2 ? Math.min(1.2, arch(s[1])) : 0) : y, z]; })));
-  shell(b, rows, (i, j) => { const A = st[col(j)], B = st[col(j) + 1] ?? A, right = j < n - 1, y = LV[i][0], flank = A[0] === 'S' && B[0] === 'S', mid = flank ? (A[1] + B[1]) / 2 : 0, door = flank && right && doors.some(([p, q]) => mid < p && mid > q);
-    if (door && y >= 0.42 && y < 2.5) return [D, M.carGlass]; if (y >= 1.2 && y < 2.5) { if (A[0] === 'C' || B[0] === 'C' || A[0] === 'R') return A[0] === 'R' ? [D, M.carGlass] : [C, M.paint]; return [D, M.carGlass]; } if (y >= 2.5 && y < 2.58) return [D, 0]; if (y >= 2.58) return [y < 2.86 ? Y : C, M.paint]; if (y < 0.42) return [PL, 0]; return [y >= 0.95 ? C : Y, M.paint]; });
-  const top = rows.at(-1)!.slice(0, n).reverse(), fr = [1, 0.6, 0, -0.6, -1]; shell(b, top.map(([x, y, z]) => fr.map((q): V3 => [x, y + (1 - q * q) * 0.05, z * q])), () => [C, 0]); b.box(0, low + 0.02, 0, 11.2, 0.5, 2.1, D);
-  for (const a of ax) for (const s of [1, -1]) wheel(b, a, s * (w - 0.02), wr, 0.28, far ? 5 : 0, far);
-  b.box(L - 0.09, 2.6, 0, 0.05, 0.24, 1.7, D); for (let i = 0; i < 3; i++) b.box(L - 0.062, 2.65, 0.5 - i * 0.12, 0.012, 0.14, 0.08, rgb('#ffb02e')); for (let i = 0; i < 7; i++) b.box(L - 0.062, 2.66, 0.05 - i * 0.1, 0.012, 0.1, 0.06, rgb('#ffb02e')); b.box(2.3, 2.6, w - 0.02, 1.3, 0.2, 0.04, D);
-  if (kind === 'trolley') { b.fbox(new Frame(0, 0, 1, 0), -3.4, 1.4, H - 0.02, H + 0.3, -0.75, 0.75, rgb('#8d9293')); for (const z of [-0.3, 0.3]) b.rod([0.4, H + 0.35, z], [-6.3, H + 0.5, z], 0.035, 0.022, D, 5); } else { b.fbox(new Frame(0, 0, 1, 0), 0.6, 3.2, H - 0.02, H + 0.22, -0.7, 0.7, rgb('#d7d5cd')); b.fbox(new Frame(0, 0, 1, 0), -3.6, -1.6, H - 0.02, H + 0.2, -0.7, 0.7, rgb('#d7d5cd')); }
-  for (const s of [1, -1]) { b.box(L - 0.08, 0.62, s * 0.86, 0.1, 0.16, 0.36, LAMP); b.box(-L - 0.0, 0.8, s * 1.0, 0.06, 0.5, 0.16, RED, M.lens); if (far) continue; b.rod([L - 0.2, 2.5, s * 1.1], [L + 0.18, 2.42, s * 1.3], 0.02, 0.02, D, 4); b.box(L + 0.18, 1.95, s * 1.32, 0.06, 0.48, 0.24, D);
-    for (const x of [2.45, 1.6, -1.55, -3.75]) b.box(x, 1.2, s * (w - 0.008), 0.05, 1.32, 0.03, D); }
-  if (!far) { for (const [p, q] of doors) { const m = (p + q) / 2; for (const x of [p, m, q]) b.box(x, 0.42, w + 0.002, 0.06, 2.1, 0.035, PL); b.box(m, 0.36, w + 0.02, p - q, 0.05, 0.1, rgb('#d8c030')); } b.box(L + 0.01, 0.34, 0, 0.03, 0.12, 0.52, W); for (let i = 0; i < 3; i++) b.box(-L - 0.02, 0.9 + i * 0.09, 0, 0.02, 0.03, 1.2, D); }
   return finish(b);
 }
 

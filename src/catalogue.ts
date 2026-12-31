@@ -5,7 +5,7 @@ import type { Note, Policy, Sim } from './sim.ts';
 
 export const SITES_PER_TRUCK = 6;
 export interface PolicyDef {
-  key: keyof Policy; group: 'service' | 'rule'; /** Whose property it works on. */ on: Who | 'any'; title: string; opts: string[];
+  key: keyof Policy; group: 'service' | 'rule' | 'bus'; /** Whose property it works on. */ on: Who | 'any'; title: string; opts: string[];
   /** Euro a year for each level. */
   cost: number[];
   /** What its meter measures, and whether more of it is better. */
@@ -18,6 +18,7 @@ export const POLICIES: PolicyDef[] = [
   { key: 'paint', on: 'city', group: 'service', title: 'Road markings', opts: ['None', 'Crossings', 'Everything'], cost: [0, 24000, 72000], label: 'Paint left on the streets', up: true, text: (v) => ['Traffic slowly wears the paint away.', 'A crew repaints a faded crossing every other day. Lane lines are left to wear off.', 'Crossings, and also a faded street every third day, main ones first.'][v] },
   { key: 'greens', on: 'city', group: 'service', title: 'Yards and greenery', opts: ['None', 'Basic', 'Good', 'Lush'], cost: [0, 96000, 216000, 408000], label: 'Greenery', up: true, text: (v) => ['Yards turn to bare dirt.', 'Mowed now and then.', 'Grass comes back between the blocks.', 'Proper green yards.'][v] },
   { key: 'graffiti', on: 'any', group: 'service', title: 'Graffiti', opts: ['Leave it', 'Paint over', 'Clean properly'], cost: [0, 60000, 168000], label: 'Reachable walls covered in graffiti', text: (v) => ['Every free wall fills up sooner or later.', 'Crews roll grey over the worst walls, three buildings a day. The patches never quite match.', 'Five buildings a day are cleaned and repainted properly. New tags still appear, but they do not last.'][v] },
+  { key: 'buses', on: 'city', group: 'bus', title: 'Workshop', opts: ['None', 'Basic', 'Thorough'], cost: [0, 42000, 108000], label: 'Average state of the buses', up: true, text: (v) => ['Buses rust, fade and break down. Even a new one looks bad in two or three years.', 'Keeps buses running. Paint and panels are patched, not renewed.', 'New buses stay like new. Old ones become tidy and reliable, though never pristine.'][v] },
   { key: 'balcony', on: 'private', group: 'rule', title: 'Balcony rules', opts: ['Anything goes', 'No new ones', 'Restore'], cost: [0, 0, 0], label: 'Flats with improvised balconies or insulation', text: (v) => ['People enclose and insulate as they please, so it slowly spreads.', 'New ones are banned. Old ones go when flats change hands, a few each month. Costs a little approval.', 'Owners must return the façade to the original, one flat at a time over about two years. Costs approval and makes people less keen on renovation.'][v] },
   { key: 'vacant', on: 'private', group: 'rule', title: 'Abandoned houses', opts: ['Ignore', 'Vacancy tax', 'Tax + clean-up'], cost: [0, 0, 36000], label: 'Houses standing abandoned', text: (v) => ['Heirs argue, roofs fall in.', 'Owners pay €1,500 a year for an empty house, so they restore it or sell it. Sold plots become new blocks.', 'The same tax, and a crew clears the plots and boards them up.'][v] },
 ];

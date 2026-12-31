@@ -43,18 +43,23 @@ export function laneOffset(r: { c: number; w: number; ow?: 1 | boolean }, salt: 
 
 /** A place on a car's way where it may have to stop: a junction (`j` >= 0, or `corner`), or a crossing. */
 interface Gate { d: number; key: number; g: 0 | 1; plain: boolean; cross: Cross | null; from: number; in: boolean; out: number; wait: number; pts: P[] | null }
-type Mode = 'car' | 'tram' | 'truck';
+type Mode = 'car' | 'tram' | 'truck' | 'bus';
+/** A place where a bus has to stop: `u` metres along the piece of street a>b. (sx,sz) pulls it in to the kerb. */
+export interface Halt { place: number; a: number; b: number; u: number; d: number; sx: number; sz: number; /** 0 ahead, 1 standing there, 2 done. */ at: 0 | 1 | 2; set: boolean; x: number; z: number; tx: number; tz: number; kerb: { x: number; z: number; w: number } | null }
 const CORNER = 1000, BRAKE = 2.8, FLEET = 190;
 /** Two ways through a junction that come too close to be driven at once. */
 const clash = (a: P[], b: P[]) => a.some(([x, z]) => b.some(([X, Z]) => (X - x) ** 2 + (Z - z) ** 2 < 3.6));
-class Vehicle {
+export class Vehicle {
+  /** Buses only: stops registered on the way, stops still to come, and a way to ask for more route. */
+  halts: Halt[] = []; due: Halt[] = []; refill: (() => void) | null = null; axles: [number, number] | null = null;
   mode: Mode; g: Graph; len: number; vmax: number;
   gates: Gate[] = []; way: Way | null = null; trip = false; loiter = false; held = false; lane = -1; cls = 4; /** Metres of way not drawn yet. */ gap = 0; short = 0;
   nodes: number[] = []; pts: { x: number; z: number; d: number }[] = []; plan: number[] = [];
   s = 0; v = 0; wait = 0; stuck = 0; x = 0; z = 0; dx = 1; dz = 0; site = -1; alive = false; color = 0; model = 0; salt: number; turn = 0; odo = 0; steer = 0;
   constructor(mode: Mode, g: Graph, len: number, vmax: number, salt: number) { this.mode = mode; this.g = g; this.len = len; this.vmax = vmax; this.salt = salt; }
-  start(n: number, plan: number[] = []) { this.nodes = [n]; this.pts = []; this.gates = []; this.plan = plan; this.trip = plan.length > 0; this.loiter = this.held = false; this.lane = -1; this.gap = this.short = 0; this.s = this.len; this.v = this.vmax * 0.6; this.stuck = 0; this.alive = this.extend(); if (this.alive) { while (this.pts.at(-1)!.d < this.len + 25 && this.extend()); this.place(); } }
+  start(n: number, plan: number[] = []) { this.nodes = [n]; this.pts = []; this.gates = []; this.halts = []; this.plan = plan; this.trip = plan.length > 0; this.loiter = this.held = false; this.lane = -1; this.gap = this.short = 0; this.s = this.mode === 'bus' ? 0 : this.len; this.v = this.vmax * 0.6; this.stuck = 0; this.alive = this.extend(); if (this.alive) { while (this.pts.at(-1)!.d < this.len + 25 && this.extend()); this.place(); } }
   extend(): boolean {
+    if (this.plan.length < 2) this.refill?.();
     const cur = this.nodes.at(-1)!, prev = this.nodes.at(-2), links = this.g.out.get(cur) ?? [], [x, z] = this.g.pos.get(cur)!;
     let l: Link | undefined; if (this.trip && !this.plan.length && !this.loiter) return false;
     if (this.plan.length) { const t = this.plan.shift()!; l = links.find((k) => k.to === t); }
@@ -65,16 +70,17 @@ class Vehicle {
       if (prev !== undefined && ls.length > 1 && h(this.salt, this.turn, 9) < 0.6) { const [px, pz] = this.g.pos.get(prev)!; l = ls.reduce((m, k) => { const f = (o: Link) => { const [a, b] = this.g.pos.get(o.to)!; return ((a - x) * (x - px) + (b - z) * (z - pz)) / (Math.hypot(a - x, b - z) || 1); }; return f(k) > f(m) ? k : m; }); }
     }
     const [X, Z] = this.g.pos.get(l.to)!, len = Math.hypot(X - x, Z - z) || 0.01;
-    if (Math.max(Math.abs(x), Math.abs(z)) > HALF + 60) return false;
+    if (this.mode !== 'bus' && Math.max(Math.abs(x), Math.abs(z)) > HALF + 60) return false;
     // Keep right on two-way streets, pick a lane on wide one-way ones.
     // Get into the right lane for the next turn, one lane at a time and only where there is room for it.
-    const lanes = !l.ow ? 1 : l.c === 4 ? 3 : l.c === 3 ? 2 : 1, want = this.aim(cur, l.to, lanes), was = this.lane < 0 || (prev !== undefined && Math.abs(this.bend(prev, cur, l.to)) > 0.6) ? want : Math.min(this.lane, lanes - 1); this.lane = len > 16 ? was + Math.sign(want - was) : was;
+    const lanes = !l.ow ? 1 : l.c === 4 ? 3 : l.c === 3 ? 2 : 1, halt = this.due[0]?.a === cur && this.due[0].b === l.to, want = halt ? 0 : this.aim(cur, l.to, lanes), was = this.lane < 0 || (prev !== undefined && Math.abs(this.bend(prev, cur, l.to)) > 0.6) ? want : Math.min(this.lane, lanes - 1); this.lane = len > 16 ? was + Math.sign(want - was) : was;
     const off = this.mode === 'tram' ? 0 : laneOffset(l, was), end = this.mode === 'tram' ? 0 : laneOffset(l, this.lane);
     const nx = -(Z - z) / len, nz = (X - x) / len, base = this.pts.at(-1)?.d ?? 0, w = this.way;
     if (this.mode === 'tram') for (const t of this.pts.length ? [len] : [0, len]) this.push(x + ((X - x) * t) / len, z + ((Z - z) * t) / len, base);
     else {
       // Links inside a junction and very short pieces of street get no line of their own: the turn is one sweep from the street before to the street after.
       const inner = !!w && len < 24 && w.key(cur) >= 0 && w.key(cur) === w.key(l.to); if (this.pts.length && (inner || (len < 7 && this.short + len < 9))) { if (!inner) this.short += len; this.gap += len; } else if (this.join(x + nx * off, z + nz * off, X + nx * end, Z + nz * end, Math.min(this.cls, l.c) < 2)) { this.cls = l.c; this.gap = this.short = 0; } else this.gap += len; if (w) this.gate(cur, l, len);
+      if (halt) { const q = this.due.shift()!; q.d = this.pts.at(-1)!.d + this.gap - len + q.u; this.halts.push(q); }
     }
     this.nodes.push(l.to); if (this.nodes.length > 4) this.nodes.shift();
     return true;
@@ -111,7 +117,11 @@ class Vehicle {
   /** The part of that line its tail has not cleared yet. */
   rest(g: Gate): P[] { return this.sweep(g).slice(Math.max(0, Math.floor((this.s - this.len - g.d) / 2))); }
   at(s: number): [number, number] { const p = this.pts; let i = p.length - 1; while (i > 1 && p[i - 1].d > s) i--; const a = p[i - 1] ?? p[0], b = p[i], t = (s - a.d) / (b.d - a.d || 1); return [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t]; }
-  place() { const [fx, fz] = this.at(this.s), [bx, bz] = this.at(this.s - Math.min(this.len, 6) * 0.65), l = Math.hypot(fx - bx, fz - bz) || 1; this.dx = (fx - bx) / l; this.dz = (fz - bz) / l; this.x = (fx + bx) / 2; this.z = (fz + bz) / 2; }
+  /** Like `at`, but pulled in to the kerb around stops. */
+  spot(s: number): [number, number] { const p = this.at(s); for (const q of this.halts) if (q.set) { const e = (v: number) => { const t = clamp(v); return t * t * (3 - 2 * t); }, k = e((s - q.d + 27) / 21) * (1 - e((s - q.d - 3) / 21)); p[0] += q.sx * k; p[1] += q.sz * k; } return p; }
+  /** Works out how far it is to the next stop, and how far aside to pull. */
+  near(): Halt | null { const q = this.halts.find((o) => o.at < 2); if (!q) return null; if (q.d - this.s < 28 && this.pts.at(-1)!.d >= q.d) { const [nx, nz] = this.at(this.s), D = (q.x - nx) * q.tx + (q.z - nz) * q.tz; if (Math.abs(q.d - this.s - D) < 6 && this.dx * q.tx + this.dz * q.tz > 0.9) q.d = this.s + D; if (!q.set) { q.set = true; if (q.kerb) { const [px, pz] = this.at(q.d), lat = (px - q.kerb.x) * -q.tz + (pz - q.kerb.z) * q.tx, go = clamp(q.kerb.w / 2 - 1.62 - lat, -0.6, 7); q.sx = -q.tz * go; q.sz = q.tx * go; } } } return q; }
+  place() { if (this.axles) { const [ax, az] = this.spot(this.s - this.axles[0]), [bx, bz] = this.spot(this.s - this.axles[1]), l = Math.hypot(ax - bx, az - bz) || 1; this.dx = (ax - bx) / l; this.dz = (az - bz) / l; this.x = (ax + bx) / 2; this.z = (az + bz) / 2; return; } const [fx, fz] = this.at(this.s), [bx, bz] = this.at(this.s - Math.min(this.len, 6) * 0.65), l = Math.hypot(fx - bx, fz - bz) || 1; this.dx = (fx - bx) / l; this.dz = (fz - bz) / l; this.x = (fx + bx) / 2; this.z = (fz + bz) / 2; }
 }
 
 /** Junctions, crossings and stop lines, looked up by the pieces of street that cars drive along. */
@@ -131,7 +141,7 @@ export const rush = (h: number) => clamp(0.16 + 0.84 * Math.max(Math.exp(-(((h -
 
 export class Traffic {
   /** People waiting at or walking on each crossing; set by the pedestrians. */
-  feet = new Map<Cross, number>(); private way: Way; private inside = new Map<number, { c: Vehicle; g: Gate }[]>(); private hold = new Map<number, Vehicle>(); private coming = new Map<number, { c: Vehicle; g: Gate }[]>(); private clockT = 0; private sim: Sim; private seen: Cross[] | null = null; private seenN = -1; private sum: Float64Array = new Float64Array(0); private sumOf: unknown = null; private full = false;
+  feet = new Map<Cross, number>(); readonly way: Way; private inside = new Map<number, { c: Vehicle; g: Gate }[]>(); private hold = new Map<number, Vehicle>(); private coming = new Map<number, { c: Vehicle; g: Gate }[]>(); private clockT = 0; private sim: Sim; private seen: Cross[] | null = null; private seenN = -1; private sum: Float64Array = new Float64Array(0); private sumOf: unknown = null; private full = false;
   root = new THREE.Group(); cars: Vehicle[] = []; gaveUp = 0; road: Graph; rails: Graph;
   private carMesh: THREE.InstancedMesh[]; private tramMesh: THREE.InstancedMesh[]; private truckMesh: THREE.InstancedMesh; private under: THREE.InstancedMesh; private siteNode: number[]; private seed = 1;
   constructor(map: CityMap, sim: Sim, mat: THREE.Material) {
@@ -180,12 +190,12 @@ export class Traffic {
     const goal = Math.min(FLEET, Math.round(sim.net.total * 0.6 * rush(hour))); let n = this.cars.reduce((a, c) => a + (c.alive && c.mode === 'car' ? 1 : 0), 0);
     if (!this.full) { this.full = true; for (let k = 0; k < 8; k++) for (const c of this.cars) if (c.mode === 'car' && !c.alive && n < goal) { this.depart(c, null, true); if (c.alive) n++; } }
     let tries = 4; for (const c of this.cars) if (c.mode === 'car' && !c.alive && n < goal && tries-- > 0) { this.depart(c, eye); if (c.alive) n++; }
-    const live = this.cars.filter((c) => c.alive), rails: P[] = []; for (const c of live) if (c.mode === 'tram') for (const o of [c.v * 1.6 + 3, 4, 0, -5, -10, -15, -20]) rails.push(c.at(Math.min(c.pts.at(-1)!.d, Math.max(c.pts[0].d, c.s + o))));
+    const live = this.cars.filter((c) => c.alive), long = live.filter((c) => c.mode === 'bus'), rails: P[] = []; for (const c of live) if (c.mode === 'tram') for (const o of [c.v * 1.6 + 3, 4, 0, -5, -10, -15, -20]) rails.push(c.at(Math.min(c.pts.at(-1)!.d, Math.max(c.pts[0].d, c.s + o))));
     for (const [k, l] of this.inside) { const q = l.filter((o) => o.c.alive && o.c.gates.includes(o.g) && o.c.s - o.c.len < o.g.out && !(o.g.d - o.c.s > 0.5 && o.c.v < 0.3 && (o.g.in = false, true))); // whoever had to stop before the line gives the turn back
       if (q.length) this.inside.set(k, q); else this.inside.delete(k); }
-    this.coming.clear(); for (const c of live) { const g = c.gates.find((q) => !q.cross && !q.in); if (g && g.d - c.s < 38) { if (!this.coming.has(g.key)) this.coming.set(g.key, []); this.coming.get(g.key)!.push({ c, g }); } }
+    this.coming.clear(); for (const c of live) { const g = c.gates.find((q) => !q.cross && !q.in); if (g && g.d - c.s < 38 && !c.halts.some((q) => q.at < 2 && q.d < g.d)) { if (!this.coming.has(g.key)) this.coming.set(g.key, []); this.coming.get(g.key)!.push({ c, g }); } }
     for (const c of this.cars) {
-      if (c.mode === 'car' && !c.alive) continue;
+      if ((c.mode === 'car' || c.mode === 'bus') && !c.alive) continue;
       if (c.mode === 'truck') {
         if (c.model >= sim.s.policy.trucks) { c.alive = false; continue; }
         if (!c.alive) { const n = this.siteNode[Math.floor(h(this.seed++, 5) * this.siteNode.length)]; c.start(n); c.site = -1; continue; }
@@ -193,25 +203,27 @@ export class Traffic {
         else if (c.site >= 0) { const b = sim.binDefs[c.site]; if (Math.hypot(b.x - c.x, b.z - c.z) < 9) { c.wait = 7; c.site = -1; c.plan = []; } else if (!c.plan.length && c.stuck > 3) c.site = -1; }
       }
       if (!c.alive) { const e = c.g.entries; if (e.length) { c.start(e[Math.floor(h(this.seed++, 7) * e.length)]); if (live.some((o) => o !== c && Math.hypot(o.x - c.x, o.z - c.z) < 14)) c.alive = false; } continue; }
-      if (c.trip) c.loiter = !!eye && Math.max(Math.abs(c.x), Math.abs(c.z)) < HALF - 10 && Math.hypot(eye.x - c.x, eye.z - c.z, eye.y ?? 0) < 70;
+      if (c.trip && c.mode === 'car') c.loiter = !!eye && Math.max(Math.abs(c.x), Math.abs(c.z)) < HALF - 10 && Math.hypot(eye.x - c.x, eye.z - c.z, eye.y ?? 0) < 70;
       let want = c.vmax; if (c.wait > 0) { c.wait -= dt; want = 0; }
       // Slow for corners.
       const [hx, hz] = c.at(c.s); if (c.mode === 'tram') { const [ax, az] = c.at(c.s + 5), al = Math.hypot(ax - hx, az - hz) || 1; want *= clamp(((ax - hx) * c.dx + (az - hz) * c.dz) / al, 0.3, 1); } else want = Math.min(want, c.bends());
+      const stop = c.mode === 'bus' ? c.near() : null; if (stop) { const D = stop.d - c.s; if (D < 40) want = Math.min(want, Math.sqrt(2 * 1.25 * Math.max(0, D - 0.05))); if (stop.at === 1 || (D < 0.5 && c.v < 0.7)) { stop.at = 1; want = 0; c.v = 0; } }
       // Red lights, people on crossings, and everybody who goes first.
       c.held = false; while (c.gates.length && c.gates[0].out < c.s - c.len - 2) c.gates.shift();
       for (const g of c.gates) {
-        const D = g.d - c.s; if (D > 30) break; if (g.in || (g.cross ? D < -0.5 : false)) continue; if (g.cross) { if (this.feet.get(g.cross) && D > (c.v * c.v) / 14 - 0.8) { want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, D - 0.3))); if (D < 5) c.held = true; } continue; }
+        const D = g.d - c.s; if (D > 30 || (stop && stop.d < g.d)) break; if (g.in || (g.cross ? D < -0.5 : false)) continue; if (g.cross) { if (this.feet.get(g.cross) && D > (c.v * c.v) / 14 - 0.8) { want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, D - 0.3))); if (D < 5) c.held = true; } continue; }
         if (D < -1.5) { g.in = true; continue; } if (this.ask(c, g, D, rails.filter(([x, z]) => Math.abs(x - c.x) + Math.abs(z - c.z) < 45))) { if (!g.in) break; continue; } want = Math.min(want, Math.sqrt(2 * BRAKE * Math.max(0, D - 0.3))); if (D < 7) { c.held = true; g.wait += dt; } break;
       }
       // Whatever is in front, wait for it.
       const block = (x: number, z: number, r: number, look: number) => { const rx = x - hx, rz = z - hz, f = rx * c.dx + rz * c.dz; if (f > -0.5 && f < look && Math.abs(rx * c.dz - rz * c.dx) < r) want = Math.min(want, Math.max(0, (f - 2.2) * 1.1)); };
       for (const o of live) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 40 && o.dx * c.dx + o.dz * c.dz > -0.4 && !(c.stuck > 4 && o.v < 0.2 && c.salt > o.salt && o.dx * c.dx + o.dz * c.dz < 0.6)) { /* two that block each other: one goes first */ const [tx, tz] = o.at(o.s - o.len), r = o.dx * c.dx + o.dz * c.dz < 0.95 ? 1.95 : 1.4; block(tx, tz, r, 12); block(o.x, o.z, r, 12); }
+      for (const o of long) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 45 && o.dx * c.dx + o.dz * c.dz > -0.4) for (let k = 3; k < o.len - 2; k += 3.5) { const [bx, bz] = o.spot(o.s - k); block(bx, bz, 1.75, 12); }
       // Two lanes becoming one: whoever is behind lets the other in.
       if (c.mode !== 'tram') { const [mx, mz] = c.at(Math.min(c.s + 9, c.pts.at(-1)!.d)); for (const o of live) if (o !== c && Math.abs(o.x - c.x) + Math.abs(o.z - c.z) < 11 && o.dx * c.dx + o.dz * c.dz > 0.7) { const rx = o.x - c.x, rz = o.z - c.z, f = rx * c.dx + rz * c.dz, l = Math.abs(rx * c.dz - rz * c.dx); if (l < 1.4 || l > 4.5 || f < -0.3 || (f < 0.3 && c.salt < o.salt)) continue; const [ox, oz] = o.at(Math.min(o.s + 9, o.pts.at(-1)!.d)), al = Math.abs((ox - mx) * c.dz - (oz - mz) * c.dx); if (al < 1.5) want = Math.min(want, Math.max(f < 5 ? 0.8 : 1.5, o.v * 0.7)); } }
       if (player) block(player.x, player.z, 1.4, 9);
       c.v += clamp(want - c.v, -9 * dt, 2.6 * dt); if (c.v < 0.15 && c.wait <= 0 && !c.held) c.stuck += dt; else if (c.v > 1.5) c.stuck = Math.max(0, c.stuck - dt * 2);
       c.s += Math.max(0, c.v) * dt; c.odo = (c.odo + Math.max(0, c.v) * dt) % 5000;
-      while (c.pts.at(-1)!.d < c.s + (c.way ? 42 : 8)) if (!c.extend()) { if (c.pts.at(-1)!.d <= c.s + 0.5) c.alive = false; break; }
+      while (c.pts.at(-1)!.d < c.s + (c.way ? 42 : 8)) if (!c.extend()) { if (c.pts.at(-1)!.d + (c.mode === 'bus' ? c.len + 3 : 0) <= c.s + 0.5) c.alive = false; break; }
       while (c.pts.length > 4 && c.pts[2].d < c.s - c.len - 4) c.pts.shift();
       // A jam that will not clear dissolves once you are not looking.
       if (c.stuck > (eye && Math.hypot(eye.x - c.x, eye.z - c.z) < 130 ? 120 : 60) && c.mode !== 'tram') { c.alive = false; this.gaveUp++; }
@@ -224,7 +236,7 @@ export class Traffic {
     const put = (im: THREE.InstancedMesh, i: number, x: number, z: number, dx: number, dz: number) => im.setMatrixAt(i, m.compose(p.set(x, -KERB, z), q.setFromAxisAngle(up, Math.atan2(-dz, dx)), one));
     const drive = (im: THREE.InstancedMesh, i: number, c: Vehicle, l: number, w: number) => { (im.geometry.getAttribute('aDrive') as THREE.InstancedBufferAttribute).setXY(i, c.odo, c.steer); this.under.setMatrixAt(ub++, m.compose(p.set(c.x, -KERB + 0.02, c.z), q.setFromAxisAngle(up, Math.atan2(-c.dz, c.dx)), wide.set(l + 0.7, 1, w + 0.7))); };
     for (const c of this.cars) {
-      if (!c.alive || Math.max(Math.abs(c.x), Math.abs(c.z)) > HALF - 3) continue;
+      if (!c.alive || c.mode === 'bus' || Math.max(Math.abs(c.x), Math.abs(c.z)) > HALF - 3) continue;
       if (c.mode === 'car') { const i = n[c.model]++; put(this.carMesh[c.model], i, c.x, c.z, c.dx, c.dz); drive(this.carMesh[c.model], i, c, ...carSize(c.model)); this.carMesh[c.model].setColorAt(i, new THREE.Color(carColor(c.model, h(c.color, 33)))); }
       else if (c.mode === 'truck') { put(this.truckMesh, tk, c.x, c.z, c.dx, c.dz); drive(this.truckMesh, tk++, c, 7.6, 2.4); }
       else { for (let k = 0; k < 3; k++) { const [fx, fz] = c.at(c.s - k * 7.1), [bx, bz] = c.at(c.s - k * 7.1 - 6.6), l = Math.hypot(fx - bx, fz - bz) || 1; put(this.tramMesh[k], tr, (fx + bx) / 2, (fz + bz) / 2, (fx - bx) / l, (fz - bz) / l); } tr++; }

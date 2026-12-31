@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Builder, rgb } from './builder.ts';
 import { dog, DOG_LEG, DOG_STEP, dress, figureMaterials, PEOPLE, person, STEP } from './figures.ts';
-import { h, pick, lerp } from './rng.ts';
+import { h, pick, lerp, clamp } from './rng.ts';
 import { HALF, type CityMap, type Occupancy, type P } from './map.ts';
 import { Graph } from './traffic.ts';
 import type { Ground } from './ground.ts';
@@ -11,13 +11,15 @@ import type { Sim } from './sim.ts';
 import type { Cross } from './net.ts';
 
 const TOP = ['#2d3440', '#7a2f35', '#4a5a3f', '#1f1f24', '#8a7a5f', '#365a7a', '#b5a58a', '#c25a3a', '#5a4a6a', '#d8d4c8', '#3a6a5a'], LEG = ['#22283a', '#2b2b2b', '#4a4438', '#33425a', '#6a6050'];
-interface Ped { m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number; y: number; /** Seconds spent waiting at a kerb, and where along the street to change sides. */ kerb: number; flip: number }
+/** Something a person is busy with instead of strolling: getting to a stop, waiting, stepping on or off a bus. */
+export interface Job { k: 'go' | 'wait' | 'queue' | 'in' | 'out' | 'ride' | 'leave'; stop: number; slot: number; x: number; z: number; dir: number; there: boolean; t: number; node: number; /** Bus floor: a point on the bus side, the way out of it, and its height. */ step: { x: number; z: number; nx: number; nz: number; y: number } | null }
+export interface Ped { job?: Job; m: number; i: number; a: number; b: number; prev: number; t: number; len: number; v: number; side: number; x: number; z: number; dir: number; ph: number; go: number; still: boolean; salt: number; turn: number; out: number; tint: number; y: number; /** Seconds spent waiting at a kerb, and where along the street to change sides. */ kerb: number; flip: number }
 /** One look: a detailed mesh for people close by, a simple one for the rest. */
 interface Kind { near: THREE.InstancedMesh; far: THREE.InstancedMesh; a: ReturnType<typeof dress>; b: ReturnType<typeof dress>; col: Float32Array }
 const NEAR = 34, MAXNEAR = 60;
 
 export class People {
-  root = new THREE.Group(); private kinds: Kind[] = []; private peds: Ped[] = []; private g: Graph; private occ: Occupancy; private gr: Ground;
+  root = new THREE.Group(); private kinds: Kind[] = []; peds: Ped[] = []; readonly g: Graph; private occ: Occupancy; private gr: Ground;
   private birds: THREE.InstancedMesh; private wings: THREE.InstancedMesh; private flocks: { x: number; z: number; fly: number; tx: number; tz: number }[] = [];
   constructor(map: CityMap, occ: Occupancy, gr: Ground, benches: P[]) {
     this.occ = occ; this.gr = gr;
@@ -71,7 +73,7 @@ export class People {
     const lit = c ? t.walk(c) : null; if (lit === null) count(); const safe = lit === null ? !t.threat(fx + Math.cos(p.dir) * 2, fz - Math.sin(p.dir) * 2, c ? 1.6 : 3.2) : lit && !t.threat(fx, fz, 1.2); if (safe) { p.kerb = 0; return true; }
     p.kerb += dt; if (p.kerb > (c ? 45 : 14)) { p.kerb = 0; if (c) return true; [p.a, p.b] = [p.b, p.a]; p.t = p.len - p.t; p.side = -p.side as 1 | -1; } return false;
   }
-  private next(p: Ped) {
+  next(p: Ped) {
     const all = this.g.out.get(p.b) ?? [], some = this.shut.size ? all.filter((l) => !this.shut.has(p.b + '>' + l.to)) : all, ls = some.length ? some : all, f = ls.filter((l) => l.to !== p.a), c = f.length ? f : ls; if (!c.length) return;
     const l = c[Math.floor(h(p.salt, p.turn++, 21) * c.length)]; p.a = p.b; p.b = l.to; const [x, z] = this.g.pos.get(p.a)!, [X, Z] = this.g.pos.get(p.b)!; p.len = Math.hypot(X - x, Z - z); p.t = 0;
     { const k = p.a + '>' + p.b, s = this.spots.get(k), r = h(p.salt, p.turn, 27); p.flip = l.c < 2 ? -1 : s ? (r < 0.45 ? s[Math.floor(h(p.salt, p.turn, 28) * s.length)] : -1) : !this.lively.has(k) && r < 0.12 ? p.len * (0.2 + r * 5) : -1; } p.prev = l.c > 1 ? l.w / 2 + 1.75 : 0; // sidewalk offset on streets, none on footpaths
@@ -90,27 +92,38 @@ export class People {
     const rate = 1 - Math.exp(-dt * 5); p.dir = wrap(p.dir + Math.max(-dt * 3.6, Math.min(dt * 3.6, turn * rate)));
     const goal = Math.max(0.12, Math.cos(Math.min(1.5, Math.abs(turn)))); p.go += (goal - p.go) * (1 - Math.exp(-dt * 4)); const d = p.v * p.go * dt; p.x += Math.cos(p.dir) * d; p.z -= Math.sin(p.dir) * d; return d;
   }
+  /** Walks straight to where the job wants them, then stands facing its way. */
+  private task(p: Ped, j: Job, dt: number): number {
+    const dx = j.x - p.x, dz = j.z - p.z, d = Math.hypot(dx, dz), wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), hurry = j.k === 'in' || j.k === 'out' ? 1.05 : p.v * (j.k === 'go' ? 1.1 : 1); j.t += dt;
+    if (d < 0.12) { j.there = true; p.go *= Math.exp(-dt * 10); if (p.go < 0.05) p.go = 0; p.dir = wrap(p.dir + clamp(wrap(j.dir - p.dir), -dt * 3, dt * 3)); return 0; }
+    j.there = false; const turn = wrap(Math.atan2(-dz, dx) - p.dir); p.dir = wrap(p.dir + clamp(turn, -dt * 7, dt * 7)); p.go += (Math.max(0.15, Math.cos(Math.min(1.5, Math.abs(turn)))) * Math.min(1, 0.35 + d) - p.go) * (1 - Math.exp(-dt * 7)); const s = Math.min(d, hurry * p.go * dt); p.x += (dx / d) * s; p.z += (dz / d) * s; return s;
+  }
+  /** Ground height, or the steps and floor of the bus they are getting on. */
+  private level(p: Ped): number { const s = p.job?.step, y = this.gr.y(p.x, p.z); if (!s) return y; const inn = -((p.x - s.x) * s.nx + (p.z - s.z) * s.nz); return y + (s.y - y) * clamp((inn + 0.12) / 0.62); }
+  /** Back to an ordinary walk from a point of the footpaths. */
+  release(p: Ped, node: number) { p.job = undefined; p.a = p.b = node; this.next(p); p.t = 0; }
   private near: number[] = []; private nearT = 0; private turnover = 0;
   /** While you walk, people from far away turn up around the corner instead. */
   private gather(dt: number, cam: { x: number; z: number; y: number }) {
     if (cam.y > 6) return;
     if ((this.nearT -= dt) < 0) { this.nearT = 1.5; this.near = [...this.g.pos.entries()].filter(([k, [x, z]]) => { const d = Math.hypot(x - cam.x, z - cam.z); return d > 28 && d < 115 && Math.abs(x) < 495 && Math.abs(z) < 495 && !!this.g.out.get(k)?.length; }).map(([k]) => k); }
     if (!this.near.length) return;
-    let close = 0; for (const p of this.peds) if (Math.hypot(p.x - cam.x, p.z - cam.z) < 130) close++;
-    for (let k = 0; k < 12 && close < Math.min(150, this.near.length * 2); k++) { const p = this.peds[this.turnover++ % this.peds.length]; if (p.still || Math.hypot(p.x - cam.x, p.z - cam.z) < 150) continue; p.a = p.b = pick(this.near, h(this.turnover, 77)); [p.x, p.z] = this.g.pos.get(p.a)!; this.next(p); p.t = h(this.turnover, 78) * p.len; [p.x, p.z] = this.target(p); this.face(p); p.go = 1; close++; }
+    let close = 0; for (const p of this.peds) if (p.job?.k !== 'ride' && Math.hypot(p.x - cam.x, p.z - cam.z) < 130) close++;
+    for (let k = 0; k < 12 && close < Math.min(150, this.near.length * 2); k++) { const p = this.peds[this.turnover++ % this.peds.length]; if (p.still || p.job || Math.hypot(p.x - cam.x, p.z - cam.z) < 150) continue; p.a = p.b = pick(this.near, h(this.turnover, 77)); [p.x, p.z] = this.g.pos.get(p.a)!; this.next(p); p.t = h(this.turnover, 78) * p.len; [p.x, p.z] = this.target(p); this.face(p); p.go = 1; close++; }
   }
   update(dt: number, time: number, night: number, cam: { x: number; z: number; y: number }, sim: Sim, traffic: Traffic) {
     this.streets(sim, sim.map); this.gather(dt, cam); traffic.feet.clear();
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v = new THREE.Vector3(), s = new THREE.Vector3();
     for (const k of this.kinds) k.near.count = k.far.count = 0;
     for (const p of this.peds) {
-      const isDog = p.m === PEOPLE.length, asleep = h(p.salt, 30) < night * 0.72, size = (PEOPLE[p.m]?.tall ?? 1) * (0.95 + h(p.salt, 14) * 0.1), away = Math.hypot(p.x - cam.x, p.z - cam.z, cam.y);
-      if (!p.still && !asleep && !this.mayStep(p, traffic, dt)) p.go *= Math.exp(-dt * 9);
+      const isDog = p.m === PEOPLE.length, asleep = !p.job && h(p.salt, 30) < night * 0.72, size = (PEOPLE[p.m]?.tall ?? 1) * (0.95 + h(p.salt, 14) * 0.1), away = Math.hypot(p.x - cam.x, p.z - cam.z, cam.y);
+      if (p.job) { if (p.job.k === 'ride') continue; p.ph += (this.task(p, p.job, dt) / size) * STEP; }
+      else if (!p.still && !asleep && !this.mayStep(p, traffic, dt)) p.go *= Math.exp(-dt * 9);
       else if (!p.still) {
         if (isDog && h(p.salt, Math.floor(time / 9 + p.salt)) < 0.35) p.go *= Math.exp(-dt * 5); // a dog stops to sniff
         else p.ph += (this.stroll(p, dt, away < 60) / size) * (isDog ? DOG_STEP : STEP);
       }
-      p.y += (this.gr.y(p.x, p.z) - p.y) * (1 - Math.exp(-dt * 11)); // a step up or down the kerb
+      p.y += (this.level(p) - p.y) * (1 - Math.exp(-dt * 11)); // a step up or down the kerb
       if (asleep || Math.max(Math.abs(p.x), Math.abs(p.z)) > HALF - 1) continue;
       const k = this.kinds[p.m], near = away < NEAR && k.near.count < k.near.instanceMatrix.count, im = near ? k.near : k.far, d = near ? k.a : k.b, i = im.count++, c = p.i * 9;
       im.setMatrixAt(i, m.compose(v.set(p.x, p.y + 0.008, p.z), q.setFromAxisAngle(up, p.dir), s.set(size, size, size))); d.walk.setXYZW(i, p.ph, p.still ? 0 : p.go, p.tint, isDog ? DOG_LEG : 0.92); d.top.setXYZ(i, k.col[c], k.col[c + 1], k.col[c + 2]); d.leg.setXYZ(i, k.col[c + 3], k.col[c + 4], k.col[c + 5]); d.hair.setXYZ(i, k.col[c + 6], k.col[c + 7], k.col[c + 8]);

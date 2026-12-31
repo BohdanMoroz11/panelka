@@ -37,6 +37,7 @@ Building footprints, streets, tram tracks, crossings, shop locations and most ga
 - `src/net.ts`: traffic as numbers. Every trip picks its quickest way, so queues, junction controls and crossings change who drives where.
 - `src/control.ts`: traffic lights, signs, stop lines and crossings on the street.
 - `src/traffic.ts`, `src/people.ts`: everything that moves. Cars drive real trips from `net.ts`, obey lights and signs, and stop for people.
+- `src/transit.ts`: buses as numbers: stops, lines, routes, who rides, tickets and costs. `src/buses.ts` drives them, `src/riders.ts` gets people on and off, `src/busmodels.ts` builds the four models, `src/stops.ts` the shelters, `src/buslayer.ts` the bus map. `node tools/buses.mjs <dir> 5 board turn depot` watches them for five minutes and takes pictures.
 - With the dev server running, `node tools/playtest.mjs` plays the game with real input and `node tools/shots.mjs <dir> <scene>` takes screenshots. Both expect Chrome on macOS.
 
 ## Data licence

@@ -19,7 +19,7 @@ export class Street {
   }
   /** Returns true when something was rebuilt. */
   update(traffic: Traffic): boolean {
-    const s = this.sim.s, key = s.jn.map((q) => `${q.c}${q.main}${q.t > 0 ? 'w' : ''}`).join('') + s.cross.map((c) => `${c.x.toFixed(1)},${c.z.toFixed(1)}${c.t > 0 ? 'w' : ''}`).join(); let fresh = false; if (key !== this.key) { this.key = key; this.build(); fresh = true; }
+    const s = this.sim.s, key = s.bus.stops.map((q) => q.id).join() + s.jn.map((q) => `${q.c}${q.main}${q.t > 0 ? 'w' : ''}`).join('') + s.cross.map((c) => `${c.x.toFixed(1)},${c.z.toFixed(1)}${c.t > 0 ? 'w' : ''}`).join(); let fresh = false; if (key !== this.key) { this.key = key; this.build(); fresh = true; }
     const col = new THREE.Color(); let any = false; this.heads.forEach((p, i) => { const v = traffic.light(p.j, p.g); if (this.shown[i] === v) return; this.shown[i] = v; any = true; (['r', 'a', 'g'] as const).forEach((k, n) => this.lamps.setColorAt(i * 3 + n, col.set(LAMP[k][v === k ? 0 : 1]))); }); if (any) this.lamps.instanceColor!.needsUpdate = true; return fresh;
   }
   private build() {
@@ -44,6 +44,6 @@ export class Street {
       if (!c.t) for (let o = -reach(-1) + 0.25, e = reach(1) - 0.2; o < e; o += 1) { const [x, , z] = f.at(0, 0, o); strips.push([x - c.tx * 1.6, z - c.tz * 1.6, x + c.tx * 1.6, z + c.tz * 1.6, 0.5, ZEBRA(ci), 0]); } }
     const set = (m: THREE.Mesh, g: THREE.BufferGeometry) => { m.geometry.dispose(); m.geometry = g; }; set(this.solid, b.geometry()); const live = sim.s.cross.filter((c) => !c.t); set(this.wedges, ramps(map, this.sf, live).geometry()); this.paint(strips); this.clear();
   }
-  /** Nobody may park on a crossing. */
-  private clear() { const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (const im of this.parked.children as THREE.InstancedMesh[]) { const items = im.userData.items as [number, number, number][] | undefined; items?.forEach(([x, z, r], i) => { if (!this.sim.s.cross.some((c) => { const a = x - c.x, d = z - c.z; return Math.abs(a * c.tx + d * c.tz) < 4.6 && Math.abs(a * c.tz - d * c.tx) < c.w / 2 + 1.4; })) return; im.setMatrixAt(i, zero); im.instanceMatrix.needsUpdate = true; this.occ.addSolid(x, z, 2.1, 0.9, r, 0); }); } }
+  /** Nobody may park on a crossing or where buses pull in. */
+  private clear() { const T = this.sim.transit, bus = this.sim.s.bus.stops.map((q) => ({ q, k: T.kerb(q) })); const zero = new THREE.Matrix4().makeScale(0, 0, 0); for (const im of this.parked.children as THREE.InstancedMesh[]) { const items = im.userData.items as [number, number, number][] | undefined; items?.forEach(([x, z, r], i) => { if (!this.sim.s.cross.some((c) => { const a = x - c.x, d = z - c.z; return Math.abs(a * c.tx + d * c.tz) < 4.6 && Math.abs(a * c.tz - d * c.tx) < c.w / 2 + 1.4; }) && !bus.some(({ q, k }) => { const a = x - k.x, d = z - k.z, f = a * q.tx + d * q.tz, o = -a * q.tz + d * q.tx; return f > -28 && f < 22 && o > 0 && o < k.w / 2 + 1.6; })) return; im.setMatrixAt(i, zero); im.instanceMatrix.needsUpdate = true; this.occ.addSolid(x, z, 2.1, 0.9, r, 0); }); } }
 }

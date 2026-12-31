@@ -10,7 +10,7 @@ export interface JState { c: Control; main: 0 | 1; t: number; next: Control }
 export interface Cross { x: number; z: number; tx: number; tz: number; w: number; r: number; t: number; /** How much of its paint is left, 0 to 1. */ k: number }
 export interface Edge { from: number; to: number; road: number; c: number; len: number; lanes: number; nodes: number[]; /** Junction it leads into, or -1. */ j: number; /** Direction group at that junction. */ g: 0 | 1; /** Metres from the end to the stop line. */ back: number; free: number; cap: number }
 export interface Junction { x: number; z: number; r: number; nodes: number[]; in: number[]; legs: number; names: string[]; /** Whether either direction can be made the main one. */ swap: boolean }
-export interface Demand { homes: number[]; rich: number[]; pos: P[]; shops: number[] }
+export interface Demand { homes: number[]; rich: number[]; pos: P[]; shops: number[]; /** Share of each building's car trips, and of the trips between two ends of the map, that buses have taken over. */ cut?: number[]; less?: (o: number, d: number) => number }
 export interface Load { ctl: JState[]; cross: Cross[]; speed: (road: number) => number; demand: Demand }
 
 const FREE = [0, 3.2, 7.5, 10.5, 12.5], CAP = [0, 160, 480, 800, 780], ROUNDS = 7;
@@ -58,6 +58,8 @@ export class Net {
     for (let i = 0; i < map.roads.length; i++) { const r = map.roads[i]; if (r.c < 2 || r.depot) continue; let left = 8; for (let k = 1; k < r.p.length; k++) { const l = dist(r.p[k - 1], r.p[k]); for (; left < l; left += 22) { const x = r.p[k - 1][0] + ((r.p[k][0] - r.p[k - 1][0]) * left) / l, z = r.p[k - 1][1] + ((r.p[k][1] - r.p[k - 1][1]) * left) / l; if (Math.max(Math.abs(x), Math.abs(z)) < HALF - 8) this.samples.push({ x, z, road: i }); } left -= l; } }
     const n = this.edges.length, m = map.roads.length; this.q = new Float32Array(n); this.drive = new Float32Array(n); this.wait = new Float32Array(n); this.load = new Float32Array(n); this.roadQ = new Float32Array(m); this.roadLoad = new Float32Array(m); this.risk = new Float32Array(m); this.people = new Float32Array(m);
   }
+  /** Where streets leave the map: cars an hour coming in (o) and going out (d). */
+  ends() { return this.gates.map((g) => ({ ...g, n: this.vert[g.v], name: this.edges.filter((e) => e.from === g.v || e.to === g.v).map((e) => this.map.roads[e.road].name ?? '').find((q) => q) ?? 'a side street' })); }
   private v(n: number) { let k = this.vid.get(n); if (k === undefined) { k = this.vert.length; this.vid.set(n, k); this.vert.push(n); this.out.push([]); } return k; }
   private gate(v: number) { let g = this.gates.find((q) => q.v === v); if (!g) { const [x, z] = this.pos.get(this.vert[v])!; g = { v, o: 0, d: 0, x, z }; this.gates.push(g); } return g; }
   /** Splits the streets of a junction into two directions; the bigger, straighter one comes first. */
@@ -111,9 +113,9 @@ export class Net {
     const live = s.cross.filter((c) => !c.t), foot = live.map((c) => near(c.x, c.z)), lit = live.map((c) => this.lightsAt(c, s.ctl) >= 0);
     E.forEach((e, k) => { cap[k] = e.cap * (0.75 + 0.25 * s.speed(e.road)); live.forEach((c, i) => { if (c.r !== e.road || lit[i]) return; if (!this.onEdge(e, c)) return; const f = Math.min(1, foot[i] / 260); pause[k] += 2.5 * f; cap[k] *= 1 - 0.12 * f; }); });
     // Trips: through traffic between the ends of the map, and residents going out and coming back.
-    const zones = new Map<number, number>(); let homes = 0; d.pos.forEach((p, i) => { const w = d.homes[i] * (0.07 + 0.13 * d.rich[i]) + d.shops[i] * 1.6; if (!w) return; homes += w; const v = this.zone(i, p); zones.set(v, (zones.get(v) ?? 0) + w); });
+    const zones = new Map<number, number>(); let homes = 0; d.pos.forEach((p, i) => { const w = (d.homes[i] * (0.07 + 0.13 * d.rich[i]) + d.shops[i] * 1.6) * (1 - (d.cut?.[i] ?? 0)); if (!w) return; homes += w; const v = this.zone(i, p); zones.set(v, (zones.get(v) ?? 0) + w); });
     const trips: typeof this.trips = [], outs = this.gates.filter((g) => g.d), ins = this.gates.filter((g) => g.o), sumD = outs.reduce((a, g) => a + g.d, 0), sumO = ins.reduce((a, g) => a + g.o, 0);
-    for (const o of ins) { const w = outs.map((g) => (Math.hypot(g.x - o.x, g.z - o.z) < 160 ? 0 : g.d * Math.hypot(g.x - o.x, g.z - o.z))), t = w.reduce((a, b) => a + b, 0) || 1; outs.forEach((g, i) => { if (w[i]) trips.push({ o: o.v, d: g.v, q: (o.o * w[i]) / t }); }); }
+    for (const o of ins) { const w = outs.map((g) => (Math.hypot(g.x - o.x, g.z - o.z) < 160 ? 0 : g.d * Math.hypot(g.x - o.x, g.z - o.z))), t = w.reduce((a, b) => a + b, 0) || 1; outs.forEach((g, i) => { if (w[i]) trips.push({ o: o.v, d: g.v, q: ((o.o * w[i]) / t) * (1 - (d.less?.(o.v, g.v) ?? 0)) }); }); }
     for (const [v, w] of zones) { for (const g of outs) trips.push({ o: v, d: g.v, q: (w * 0.6 * g.d) / sumD }); for (const g of ins) trips.push({ o: g.v, d: v, q: (w * 0.4 * g.o) / sumO }); }
     const byO = new Map<number, { d: number; q: number }[]>(); for (const t of trips) { if (!byO.has(t.o)) byO.set(t.o, []); byO.get(t.o)!.push(t); }
     const price = () => { E.forEach((e, k) => { const r = q[k] / cap[k]; this.load[k] = r; this.drive[k] = (e.len / (e.free * (0.7 + 0.3 * s.speed(e.road)))) * (1 + 0.5 * Math.min(1.4, r) ** 4); this.wait[k] = pause[k]; }); this.junctions.forEach((J, j) => { const w = this.waits(j, s.ctl[j].c, s.ctl[j].main, (k) => q[k]); J.in.forEach((k, i) => (this.wait[k] += w[i])); }); E.forEach((e, k) => { const c = this.drive[k] * (e.c === 1 ? 3 : 1) + this.wait[k]; cost[k] = c; }); };

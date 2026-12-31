@@ -6,6 +6,7 @@ import { cityMaterial, U } from '../src/material.ts';
 import { makeAtlas } from '../src/atlas.ts';
 import * as V from '../src/vehicles.ts';
 import * as MO from '../src/models.ts';
+import * as BM from '../src/busmodels.ts';
 const mods = import.meta.glob('../src/{figures,plants}.ts', { eager: true }), F = mods['../src/figures.ts'], P = mods['../src/plants.ts'];
 const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.shadowMap.enabled = true; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.12; document.body.append(r.domElement); r.setSize(innerWidth, innerHeight);
 const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, innerWidth / innerHeight, 0.1, 400); sc.background = new THREE.Color('#b9cfdd');
@@ -18,13 +19,16 @@ window.show = (what, az = 0.6) => {
   if (what === 'cars' || what === 'carsback') { for (let t = 0; t < V.CAR_TYPES; t++) put(V.carGeometry(t), ((t % 4) - 1.5) * 3.1, t < 4 ? 1.8 : -4.2, (what === 'cars' ? -1 : 1) * 1.05, V.carColor(t, [0.63, 0.32, 0.1, 0.2, 0.7, 0.45, 0][t])); d = 17; h = 5; look = [0, 0.3, -0.6]; }
   if (what.startsWith('car:')) { const t = +what[4]; put(V.carGeometry(t), 0, 0, az, V.carColor(t, 0.6)); d = 8.2; h = 2; look = [0, 0.7, 0]; }
   if (what === 'fronts' || what === 'backs') { const vm = V.vehicleMaterial(); for (let t = 0; t < V.CAR_TYPES - 1; t++) put(V.carGeometry(t), ((t % 3) - 1) * 3.3, t < 3 ? 2 : -3.4, (what === 'fronts' ? -1 : 1) * 1.05, t % 2 ? '#dfe0de' : '#1f355a', vm); d = 14; h = 9; look = [0, 0.4, -0.6]; }
-  if (what === 'big') { put(V.busGeometry('trolley'), 0, 3, -0.45); put(V.busGeometry('bus'), 1, -3, Math.PI - 0.5); put(V.garbageTruck(), -9, -2, -0.6); d = 34; h = 9; look = [-1, 1, 0]; }
+  // bus:<model>:<wear 0-9>:<doors 0-9>:<load 0-9>:<turn>:<joint>
+  if (what.startsWith('bus:') || what === 'buses' || what === 'busesback') { const bm = BM.busMaterial(), one = (m, x, z, a, wear, open, load, bend) => { const B = BM.BUSES[m], at = (g, X, Z, A) => { const o = put(g, X, Z, A, null, bm); g.setAttribute('aDrive', new THREE.InstancedBufferAttribute(new Float32Array([1, 0]), 2)); g.setAttribute('aBus', new THREE.InstancedBufferAttribute(new Float32Array([open, load, wear, [60, 77, 172, 194][m]]), 4)); }; at(BM.busSection(m, 0), x, z, a); if (B.joint) { const k = B.sections[0].r - (m === 1 ? 0.55 : 0.6), jx = x + Math.cos(a) * k, jz = z - Math.sin(a) * k; at(BM.busSection(m, 1), jx, jz, a + bend); for (let i = 0; i < 9; i++) { const t = (i + 0.5) / 9, A = a + bend * t, o = 0.55 - t * 1.1; at(BM.bellows(B.old), jx + Math.cos(A) * o, jz - Math.sin(A) * o, A); } } };
+    if (what === 'buses' || what === 'busesback') { const a = what === 'buses' ? -0.75 : 2.35; [0, 1, 2, 3].forEach((m) => one(m, (m - 1.5) * 6.2 + (what === 'buses' ? 1 : -2), m % 2 ? 2 : 2, a, 0.05, 0, 0.4, 0)); d = 42; h = 12; look = [-1, 0.5, 0]; } else { const [, m, w, o, l, t, j] = what.split(':').map(Number); one(m, 0, 0, t || 0, w / 9, o / 9, l / 9, j || 0); d = m % 2 ? 27 : 21; h = 3.6; look = [m % 2 ? -3 * Math.cos(t || 0) : 0, 1.4, 0]; } }
+  if (what === 'big') { put(V.garbageTruck(), 0, 0, -0.6); d = 24; h = 7; look = [-1, 1, 0]; }
   if (what === 'people' && F) { F.sheet(put); d = 9; h = 1.7; look = [0, 0.9, 0]; }
   if (what === 'walk' && F) { F.sheet(put, true); d = 9; h = 1.5; look = [0, 0.9, 0]; }
   if (what.startsWith('face') && F) { F.sheet(put); d = 3; h = 1.6; look = [+(what.split(':')[1] ?? 0), 1.45, 0]; }
   if ((what === 'trees' || what === 'autumn' || what === 'plants') && P) { P.sheet(put, what); d = what === 'plants' ? 13 : 44; h = what === 'plants' ? 3 : 7; look = [0, what === 'plants' ? 0.6 : 4, 0]; }
   cam.position.set(look[0], look[1] + h * 0.8, look[2] + d); cam.lookAt(...look); r.render(sc, cam);
 };
-window.tris = () => { const o = {}; for (let t = 0; t < V.CAR_TYPES; t++) o['car' + t] = [V.carGeometry(t).index.count / 3, V.carGeometry(t, true).index.count / 3]; o.bus = [V.busGeometry('bus').index.count / 3, V.busGeometry('bus', true).index.count / 3]; return o; };
+window.tris = () => { const o = {}; for (let t = 0; t < V.CAR_TYPES; t++) o['car' + t] = [V.carGeometry(t).index.count / 3, V.carGeometry(t, true).index.count / 3]; BM.BUSES.forEach((B, m) => B.sections.forEach((_, i) => (o['bus' + m + i] = [BM.busSection(m, i).index.count / 3, BM.busSection(m, i, true).index.count / 3]))); return o; };
 window.ready = true; if (location.hash) show(location.hash.slice(1));
 </script>

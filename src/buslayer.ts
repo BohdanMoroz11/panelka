@@ -1,0 +1,32 @@
+// The bus map: lines as ribbons over the streets, stops and ways out as markers to click.
+import * as THREE from 'three';
+import type { Sim } from './sim.ts';
+import type { Leg } from './transit.ts';
+
+const SHOW = ['#8b8f8c', '#c98a2b', '#2f8f5b'];
+export class BusLayer {
+  root = new THREE.Group(); private ribbons = new THREE.Group(); private pins: THREE.InstancedMesh; private gates: THREE.InstancedMesh; private rings: THREE.InstancedMesh; private sim: Sim; private key = ''; private pos = new Map<number, [number, number]>(); private size = 1;
+  constructor(sim: Sim) {
+    this.sim = sim; for (const r of sim.map.roads) r.n.forEach((n, i) => this.pos.set(n, r.p[i])); const mk = (g: THREE.BufferGeometry, n: number) => { const m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ fog: false, toneMapped: false, depthTest: false, transparent: true }), n); m.frustumCulled = false; m.renderOrder = 9; m.count = 0; this.root.add(m); return m; };
+    this.root.add(this.ribbons); this.rings = mk(new THREE.CylinderGeometry(1.5, 1.5, 0.3, 24), 200); this.rings.renderOrder = 8; this.pins = mk(new THREE.CylinderGeometry(1.05, 1.05, 0.4, 24), 200); this.gates = mk(new THREE.ConeGeometry(1.7, 3.6, 4).rotateZ(-Math.PI / 2), 20); this.root.visible = false;
+  }
+  /** `draft` is the line being drawn, shown instead of the others. */
+  update(on: boolean, scale: number, draft: { at: number[]; id: number } | null) {
+    this.root.visible = on; if (!on) { this.key = ''; return; } const T = this.sim.transit, S = this.sim.s.bus, s = Math.round(scale * 8) / 8, key = JSON.stringify([S.lines, S.stops.map((q) => [q.id, q.k, q.t > 0]), draft, s, T.version]); if (key === this.key) return; this.key = key; this.size = s;
+    for (const o of [...this.ribbons.children] as THREE.Mesh[]) { o.geometry.dispose(); ((o as THREE.Mesh).material as THREE.SpriteMaterial).map?.dispose(); (o.material as THREE.Material).dispose(); this.ribbons.remove(o); }
+    const old = draft && T.line(draft.id); S.lines.forEach((l, i) => { if (l === old) return; const { legs, bad } = T.route(l.at); if (!bad) this.ribbon(legs, l.color, (i - (S.lines.length - 1) / 2) * 1.5 * s, draft ? 0.28 : 0.95, s, l.no); }); if (draft) { const legs: Leg[] = []; draft.at.forEach((p, i) => { const q = draft.at[(i + 1) % draft.at.length]; if (p === q) return; const l = T.leg(p, q); if (l) legs.push(l); }); this.ribbon(legs, old?.color ?? '#e0582c', 0, 1, s, 0); }
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color(), k = Math.max(1.4, s * 1.9); this.pins.count = this.rings.count = S.stops.length;
+    S.stops.forEach((p, i) => { const chosen = draft?.at.includes(p.id), used = chosen || T.linesAt(p.id).length > 0, z = k * (used ? 1 : 0.72); this.rings.setMatrixAt(i, m4.makeScale(z, 1, z).setPosition(p.x, 5, p.z)); this.rings.setColorAt(i, c.set(chosen ? '#e0582c' : '#1f2a26')); this.pins.setMatrixAt(i, m4.makeScale(z, 1, z).setPosition(p.x, 5.3, p.z)); this.pins.setColorAt(i, c.set(p.t > 0 ? '#5b8fc0' : used ? SHOW[p.k] : '#f3ecdd')); });
+    this.gates.count = T.exits.length; T.exits.forEach((e, i) => { const chosen = draft?.at.includes(-1 - i), side = Math.abs(e.x) > Math.abs(e.z) ? (e.x > 0 ? 0 : Math.PI) : e.z > 0 ? -Math.PI / 2 : Math.PI / 2; this.gates.setMatrixAt(i, m4.compose(new THREE.Vector3(e.x, 6, e.z), q.setFromAxisAngle(up, side), new THREE.Vector3(k * 1.4, k * 1.4, k * 1.4))); this.gates.setColorAt(i, c.set(chosen ? '#e0582c' : '#1f5d8a')); });
+    for (const m of [this.pins, this.rings, this.gates]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; m.computeBoundingSphere(); }
+  }
+  private ribbon(legs: Leg[], color: string, shift: number, alpha: number, s: number, no: number) {
+    if (!legs.length) return; const v: number[] = [], w = Math.max(0.9, s * 1.25), P: [number, number][] = []; for (const l of legs) l.nodes.forEach((n, i) => { const p = this.pos.get(n)!; if (i || !P.length || Math.hypot(P.at(-1)![0] - p[0], P.at(-1)![1] - p[1]) > 0.5) P.push(p); }); // drawn piece by piece with round-looking joints
+    const seen = new Set<string>(); for (let i = 1; i < P.length; i++) { const [ax, az] = P[i - 1], [bx, bz] = P[i], l = Math.hypot(bx - ax, bz - az), k = `${ax},${az},${bx},${bz}`; if (l < 0.3 || l > 400 || seen.has(k)) continue; seen.add(k); const dx = (bx - ax) / l, dz = (bz - az) / l, q = (u: number, o: number) => [ax + dx * u - dz * (o + shift + w), 3, az + dz * u + dx * (o + shift + w)]; const e = w * 0.7, a = q(-e, -w), b = q(l + e, -w), c = q(l + e, w), d = q(-e, w); v.push(...a, ...d, ...c, ...a, ...c, ...b); }
+    const m = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(v, 3)), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: alpha, depthTest: false, fog: false, toneMapped: false, side: THREE.DoubleSide })); m.renderOrder = 7; m.frustumCulled = false; this.ribbons.add(m); if (!no || alpha < 0.5) return;
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 72; const g = cv.getContext('2d')!; g.fillStyle = '#fff'; g.beginPath(); g.roundRect(0, 0, 128, 72, 16); g.fill(); g.fillStyle = color; g.beginPath(); g.roundRect(6, 6, 116, 60, 12); g.fill(); g.fillStyle = '#fff'; g.font = '700 46px "Avenir Next", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(no), 64, 39); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const into = P.filter(([x, z]) => Math.abs(x) < 400 && Math.abs(z) < 400), [x, z] = into[Math.floor(into.length * 0.3)] ?? P[0], sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, fog: false, toneMapped: false })); sp.position.set(x, 9, z); sp.scale.set(7.5 * s, 4.2 * s, 1); sp.renderOrder = 10; this.ribbons.add(sp);
+  }
+  /** What was clicked: a stop, a way out (negative), or null. */
+  pick(ray: THREE.Raycaster): number | null { if (!this.root.visible) return null; const S = this.sim.s.bus.stops, a = ray.intersectObject(this.gates)[0]; if (a?.instanceId !== undefined) return -1 - a.instanceId; const b = ray.intersectObject(this.rings)[0]; if (b?.instanceId !== undefined) return S[b.instanceId]?.id ?? null; const o = ray.ray.origin, d = ray.ray.direction, t = -o.y / d.y, x = o.x + d.x * t, z = o.z + d.z * t; let id: number | null = null, bd = 4 + this.size * 2.2; for (const s of S) { const q = Math.hypot(s.x - x, s.z - z); if (q < bd) { bd = q; id = s.id; } } return id; }
+}

@@ -9,6 +9,8 @@ import type { CityMap } from '../src/map.ts';
 
 const map: CityMap = JSON.parse(readFileSync(new URL('../public/maps/banishora.json', import.meta.url), 'utf8'));
 const run = (days: number, set?: (s: Sim) => void) => { const s = new Sim(map); set?.(s); for (let i = 0; i < days; i++) s.tickDay(); return s; };
+/** Ticket income moves a little every day; leave the buses in the depot where a test counts every euro. */
+const noBuses = (s: Sim) => { for (const b of s.s.bus.buses) b.line = -1; s.setPrice(2); return s; };
 const avg = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
 
 test('garbage: neglect piles up, enough trucks clean the streets', () => {
@@ -48,7 +50,7 @@ test('a vacancy tax moves abandoned houses, and construction finishes', () => {
 const spend = (s: Sim, days: number, yearly: (s: Sim) => void) => { yearly(s); for (let i = 0, y = s.s.budget.year; i < days; i++) { s.tickDay(); if (s.s.budget.year !== y) { y = s.s.budget.year; yearly(s); } } return s; };
 
 test('a budget year: the total is fixed, upkeep is set aside, leftovers vanish on 1 January', () => {
-  const s = run(0), total = s.total(), free = s.free(); assert.ok(free > 0 && Math.abs(s.s.budget.tax + s.s.budget.grants - s.upkeep() * (s.daysLeft() / 365) - free) < 1);
+  const s = noBuses(run(0)), total = s.total(), free = s.free(); assert.ok(free > 0 && Math.abs(s.s.budget.tax + s.s.budget.grants - s.upkeep() * (s.daysLeft() / 365) - free) < 1);
   for (let i = 0; i < 100; i++) s.tickDay(); assert.equal(s.total(), total); assert.ok(Math.abs(s.free() - free) < 1, 'paying the planned upkeep does not touch free money');
   while (s.s.budget.year === 2027) s.tickDay(); assert.equal(s.date.toISOString().slice(0, 10), '2028-01-01'); assert.ok(Math.abs(s.s.past[0].lost - free) < 2); assert.ok(Math.abs(s.total() - s.taxes().total) < s.total() * 0.01); assert.equal(s.s.budget.projects, 0);
 });
@@ -128,7 +130,7 @@ test('dev mode skips end each stage the way waiting does', () => {
   s.testMoney(3e6); s.launch('streets', 5); s.launch('bins', 2); assert.ok(s.finishWorks() >= 7); assert.ok(s.s.streets.every((q) => q.t === 0) && s.s.bins.every((q) => q.works === 0) && s.s.b.every((q) => q.build === 1)); assert.equal(s.s.bins.filter((q) => q.mode === 'underground').length >= 2, true); assert.equal(s.s.day, 0);
 });
 test('traffic: big streets carry more, and controls at junctions change the queues', () => {
-  const s = new Sim(map), flow = (c: number) => { let a = 0, l = 0; map.roads.forEach((r, i) => { if (r.c === c && !r.depot) { a += s.net.roadQ[i] * s.len[i]; l += s.len[i]; } }); return a / l; };
+  const s = noBuses(new Sim(map)), flow = (c: number) => { let a = 0, l = 0; map.roads.forEach((r, i) => { if (r.c === c && !r.depot) { a += s.net.roadQ[i] * s.len[i]; l += s.len[i]; } }); return a / l; };
   console.log('cars an hour by class', flow(1), flow(2), flow(3), flow(4)); assert.ok(flow(4) > flow(3) && flow(3) > flow(2) && flow(2) > flow(1));
   assert.ok(map.roads.every((r, i) => r.c !== 4 || r.depot || s.len[i] < 80 || s.net.roadQ[i] > 40), 'no empty boulevards');
   const j = s.worstJunction(), before = s.net.jWait[j], cost = s.controlCost(j, 2, 0), free = s.free(), year = s.upkeep(); assert.equal(s.s.jn[j].c, 0, 'the worst place has no signs yet');
@@ -154,4 +156,23 @@ test('road markings: separate from the asphalt, painted last, wear with traffic,
   const j = lines.find((v) => v !== i && s.s.streets[v].k < 0.08 && s.s.streets[v].c < 0.8)!, c = s.s.streets[j].c; assert.equal(s.repaint(j), null); s.finishWorks(); assert.equal(s.s.streets[j].k, 1); assert.equal(s.s.streets[j].c, c, 'repainting leaves the asphalt alone');
   const none = run(500), some = run(500, (v) => (v.s.policy.paint = 1)), all = run(500, (v) => (v.s.policy.paint = 2)); console.log('paint left', new Sim(map).paintAvg(), none.paintAvg(), some.paintAvg(), all.paintAvg()); assert.ok(none.paintAvg() < new Sim(map).paintAvg() - 0.1 && some.paintAvg() > none.paintAvg() && all.paintAvg() > some.paintAvg() + 0.2);
   const old = JSON.parse(JSON.stringify(none.s)); delete old.policy.paint; for (const v of old.streets) { delete v.k; delete v.p; } for (const v of old.cross) delete v.k; const o = new Sim(map, old); for (let d = 0; d < 20; d++) o.tickDay(); assert.ok(o.s.streets.every((v) => Number.isFinite(v.k)) && o.s.cross.every((v) => Number.isFinite(v.k))); assert.ok(o.metrics().paint > 0);
+});
+test('buses: two lines run from the start, and every stop, shelter and line can be changed', () => {
+  const s = new Sim(map), T = s.transit, S = s.s.bus; assert.equal(S.lines.length, 2); assert.ok(S.lines.every((l) => { const f = T.flows.get(l.id)!; return f.ok && f.n > 0 && f.riders > 500 && f.full > 0.1 && f.full < 1.1 && f.gap > 5 && f.gap < 30; })); assert.equal(new Set(S.buses.map((b) => b.m)).size, 4, 'all four models are in the depot'); assert.ok(new Set(S.stops.map((q) => q.k)).size === 3, 'all three kinds of stop'); assert.ok(T.bays.length > 16);
+  s.testMoney(3e6); let at: [number, number, number] | null = null; map.roads.forEach((r, i) => { if (!at && r.c === 3 && r.name) for (let k = 1; k < r.p.length && !at; k++) { const x = (r.p[k][0] + r.p[k - 1][0]) / 2, z = (r.p[k][1] + r.p[k - 1][1]) / 2; if (typeof s.stopPlan(x, z, i) !== 'string') at = [x, z, i]; } }); assert.ok(at, 'somewhere there is room for a stop');
+  const n = S.stops.length; assert.equal(s.addStop(...(at as [number, number, number])), null); assert.equal(S.stops.length, n + 1); assert.match(s.addStop(...(at as [number, number, number]))!, /already/); const q = S.stops.at(-1)!; for (let i = 0; i < 4; i++) s.tickDay(); assert.equal(q.t, 0); assert.equal(s.shelter(q.id), null); for (let i = 0; i < 13; i++) s.tickDay(); assert.equal(q.k, 2); assert.ok(q.c > 0.99); assert.equal(s.removeStop(q.id), null); assert.equal(s.s.bus.stops.length, n);
+  assert.match(s.saveLine([S.stops[0].id])!, /two/); const north = -1 - T.exits.findIndex((e) => e.side === 'north'), west = -1 - T.exits.findIndex((e) => e.side === 'west'), mid = S.stops.find((q) => T.leg(west, q.id) && T.leg(q.id, north))!; assert.equal(s.saveLine([north, west, mid.id]), null); const l = s.s.bus.lines.at(-1)!; assert.equal(T.flows.get(l.id)!.riders, 0, 'no buses, no riders'); assert.equal(s.assign(l.id, 3, 1), null); assert.ok(T.flows.get(l.id)!.riders > 0); assert.match(s.assign(l.id, 3, 1)!, /free/); s.removeLine(l.id); assert.equal(s.spare(3).length, 1, 'its bus is back in the depot');
+});
+test('buses: riders leave their cars, tickets have a price, and money and mood answer', () => {
+  const at = (p: number, extra = 0) => { const s = new Sim(map); s.testMoney(9e6); for (let i = 0; i < extra; i++) s.buyBus(3); s.finishWorks(); for (let i = 0; i < extra; i++) assert.equal(s.assign(s.s.bus.lines[i % 2].id, 3, 1), null); s.setPrice(p); return s; }, cars = (s: Sim) => s.net.trips.reduce((a, t) => a + t.q, 0);
+  const none = noBuses(new Sim(map)), P = [0, 1, 2, 3, 4].map((p) => at(p)), good = at(2, 8); console.log('riders', P.map((s) => Math.round(s.transit.riders)), 'cost', P.map((s) => Math.round(s.transit.cost() / 1000)), 'cars', cars(none), cars(P[2]), cars(good));
+  for (let i = 1; i < 5; i++) { assert.ok(P[i].transit.riders < P[i - 1].transit.riders, 'dearer, fewer riders'); assert.ok(P[i].mood() < P[i - 1].mood(), 'and less happy'); assert.ok(cars(P[i]) > cars(P[i - 1]), 'and more cars'); } for (let i = 1; i < 4; i++) assert.ok(P[i].transit.cost() < P[i - 1].transit.cost(), 'but cheaper for the city');
+  assert.ok(cars(P[2]) < cars(none) * 0.95 && cars(good) < cars(P[2]) * 0.98, 'good lines take cars off the streets'); assert.ok(good.jam() < none.jam()); assert.ok(good.mood() > P[2].mood() + 0.02 && P[2].mood() > none.mood() + 0.02);
+  const packed = new Sim(map); for (const b of packed.s.bus.buses) b.line = -1; packed.setPrice(0); packed.assign(packed.s.bus.lines[1].id, 0, 1); const f = packed.transit.flows.get(packed.s.bus.lines[1].id)!; assert.ok(f.riders < P[0].transit.flows.get(P[0].s.bus.lines[1].id)!.riders * 0.6, 'few wait for a single bus'); assert.ok(P[0].transit.flows.get(P[0].s.bus.lines[1].id)!.full > 0.95, 'free buses get packed'); assert.ok(packed.served() > 0 && packed.served() < P[0].served(), 'crowded is better than nothing, worse than enough'); assert.ok(good.transit.flows.get(good.s.bus.lines[0].id)!.full < P[2].transit.flows.get(P[2].s.bus.lines[0].id)!.full + 0.1);
+});
+test('buses: upkeep decides how they look; old ones never become new again; old saves still load', () => {
+  const s = [0, 1, 2].map((w) => { const v = new Sim(map); v.testMoney(9e6); v.buyBus(3); v.finishWorks(); for (const q of v.s.bus.buses) if (q.line < 0) q.line = v.s.bus.lines[0].id; v.s.policy.buses = w; for (let i = 0; i < 600; i++) v.transit.day(w); return v; }), of = (v: Sim, m: number) => { const l = v.s.bus.buses.filter((b) => b.m === m); return Math.min(...l.map((b) => b.k)); };
+  assert.ok(of(s[0], 3) < 0.4, 'a neglected new bus looks bad'); assert.ok(of(s[2], 3) > 0.95); assert.ok(of(s[2], 0) > 0.68 && of(s[2], 0) <= 0.72, 'a cared for old bus is okay, not pristine'); assert.ok(of(s[0], 0) < 0.05);
+  const v = s[0], n = v.s.bus.buses.length; assert.equal(v.overhaul(2), null); assert.equal(v.s.bus.buses.length, n); while (v.s.bus.buses.length < v.transit.bays.length) assert.equal(v.buyBus(0), null); assert.match(v.buyBus(0)!, /full/); for (let i = 0; i < 31; i++) v.tickDay(); assert.ok(v.spare(0).length > 0); assert.equal(v.sellBus(0), null);
+  const old = JSON.parse(JSON.stringify(new Sim(map).s)); delete old.bus; delete old.policy.buses; const o = new Sim(map, old); assert.equal(o.s.bus.lines.length, 2); for (let i = 0; i < 30; i++) o.tickDay(); assert.ok(Number.isFinite(o.free()) && o.metrics().buses > 0);
 });

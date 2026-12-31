@@ -11,7 +11,7 @@ import { laneOffset } from './traffic.ts';
 import { contactShadows } from './levels.ts';
 import { KERB } from './surface.ts';
 import { bush, plantMaterials, tree, TREE_KINDS, tuft } from './plants.ts';
-import { CAR_TYPES, busGeometry, carColor, carGeometry, carSize, carType, vehicleMaterial } from './vehicles.ts';
+import { CAR_TYPES, carColor, carGeometry, carSize, carType, vehicleMaterial } from './vehicles.ts';
 
 const DARK = rgb('#33363a'), GREY = rgb('#8f9192'), WOOD = rgb('#7d5f3f');
 
@@ -51,12 +51,12 @@ export function furniture(map: CityMap, occ: Occupancy, lamps: P[], gr: Ground):
   }
   const bench = (x: number, z: number, rot: number) => { b.box(x, 0.42, z, 1.7, 0.07, 0.42, WOOD, M.boards, rot, 0.2); for (const s of [-0.7, 0.7]) b.box(x + Math.cos(rot) * s, 0, z - Math.sin(rot) * s, 0.12, 0.42, 0.42, GREY, 0, rot); const f = new Frame(x, z, Math.cos(rot), -Math.sin(rot)); b.fbox(f, -0.85, 0.85, 0.62, 0.92, -0.24, -0.18, WOOD, M.boards, 0.6); };
   for (const [x, z] of map.benches) if (inMap(x, z) && !gr.kind(x, z).road) bench(x, z, h(x, z) * 6);
-  for (const o of map.stops) if (inMap(o.x, o.z)) { // shelter on the pavement, open side to the road or track
+  for (const o of map.stops) if (o.tram && inMap(o.x, o.z)) { // tram shelters; bus stops have their own file
     const f = new Frame(o.x, o.z, -Math.cos(o.rot), Math.sin(o.rot)), G = rgb('#a9c4cc');
     b.fbox(f, -2, 2, 2.35, 2.45, -0.85, 0.75, rgb('#3f5a4a')); for (const u of [-1.95, 1.9]) { b.fbox(f, u, u + 0.06, 0, 2.35, -0.78, -0.72, DARK); b.fbox(f, u, u + 0.06, 0, 2.35, 0.4, 0.46, DARK); }
     b.fbox(f, -1.9, 1.9, 0.5, 2.1, -0.77, -0.74, G, M.glass); b.fbox(f, -1.4, 1.1, 0.42, 0.48, -0.66, -0.28, WOOD, M.boards); for (const u of [-1.2, 0.85]) b.fbox(f, u, u + 0.06, 0, 0.42, -0.6, -0.34, DARK);
     const c = cells.poster[8], d = cells.poster[9]; b.quad(f.at(1.75, 0.95, -0.72), f.at(1.25, 0.95, -0.72), f.at(1.25, 1.6, -0.72), f.at(1.75, 1.6, -0.72), GREY, M.sign, [c[0], c[1], c[2], c[3]], 0.5); b.quad(f.at(-1.89, 0.7, 0.3), f.at(-1.89, 0.7, -0.6), f.at(-1.89, 1.9, -0.6), f.at(-1.89, 1.9, 0.3), GREY, M.sign, [d[0], d[1], d[2], d[3]], 0.6);
-    b.fbox(f, 2.3, 2.36, 0, 2.9, 0.55, 0.61, DARK); b.fbox(f, 2.05, 2.6, 2.4, 2.95, 0.55, 0.6, o.tram ? rgb('#c43a2a') : rgb('#e8c22c')); b.fbox(f, -2.6, -2.25, 0, 0.85, -0.6, -0.25, rgb('#5a6b5a'), M.bars);
+    b.fbox(f, 2.3, 2.36, 0, 2.9, 0.55, 0.61, DARK); b.fbox(f, 2.05, 2.6, 2.4, 2.95, 0.55, 0.6, rgb('#c43a2a')); b.fbox(f, -2.6, -2.25, 0, 0.85, -0.6, -0.25, rgb('#5a6b5a'), M.bars);
   }
   // Playgrounds and yard gear between the blocks: carpet-beating frames, swings, climbing domes.
   for (const a of map.areas) if (a.a === 'play') { const x = a.p.reduce((s, q) => s + q[0], 0) / a.p.length, z = a.p.reduce((s, q) => s + q[1], 0) / a.p.length; if (inMap(x, z) && !occ.near(x, z, 4)) playground(b, x, z); }
@@ -131,9 +131,9 @@ export function trees(map: CityMap, occ: Occupancy, gr: Ground, sf: Surface): TH
   return root;
 }
 
-/** Everything parked: marked bays, kerbsides, and the sleeping trolleybuses of the depot. Detailed models up close, simple ones far away. */
+/** Everything parked: marked bays and kerbsides. Detailed models up close, simple ones far away. */
 export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface): THREE.Object3D {
-  const list: [number, number, number, number][] = [], buses: [number, number, number, number][] = [];
+  const list: [number, number, number, number][] = [];
   const uses = new Map<number, number>(); for (const r of map.roads) if (!r.depot) r.n.forEach((n, i) => uses.set(n, (uses.get(n) ?? 0) + (i === 0 || i === r.n.length - 1 ? 1 : 2)));
   const junctions: P[] = []; for (const r of map.roads) r.n.forEach((n, i) => { if ((uses.get(n) ?? 0) > 2) junctions.push(r.p[i]); });
   // No bumper may reach into the strip where cars actually drive, on this street or any other.
@@ -153,8 +153,7 @@ export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface):
     for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l;
       for (const s of [-1, 1]) { if ((r.w < 5 || r.c === 1) && s !== (h(ri, 62) < 0.5 ? -1 : 1)) continue; const up = r.w < 6.5 && h(ri, s + 3) < 0.55, lane = laneOffset(r, 0), o = s * Math.max(r.w / 2 + (up || r.w < 5 ? 0.35 : -0.95), lane + 2.0); if (Math.abs(o) > r.w / 2 + 1.15) continue; for (let d = 3; d < l - 2.5; d += 5.35) { const i = ri * 1000 + k * 100 + Math.floor(d) * 2 + (s > 0 ? 1 : 0); if (h(i, 61) < one * (r.c === 3 ? 0.6 : 1)) tryAdd(ax + tx * (d + (h(i, 9) - 0.5) * 0.5) - tz * o, az + tz * d + tx * o, Math.atan2(-tz, tx) + (r.ow || s > 0 ? 0 : Math.PI) + (h(i, 8) - 0.5) * 0.05, i, ri); } } }
   });
-  for (const r of map.roads) if (r.depot) for (let k = 0; k + 1 < r.p.length; k++) { const [ax, az] = r.p[k], [bx, bz] = r.p[k + 1], l = Math.hypot(bx - ax, bz - az), tx = (bx - ax) / l, tz = (bz - az) / l; for (let d = 7; d < l - 6; d += 13.2) { const x = ax + tx * d, z = az + tz * d; if (h(Math.round(x), Math.round(z), 5) > 0.7 || [-6, -3, 0, 3, 6].some((u) => occ.near(x + tx * u, z + tz * u, 1.4)) || buses.some((q) => { const dx = q[0] - x, dz = q[1] - z; return Math.hypot(dx, dz) < 13 && Math.abs(-dx * tz + dz * tx) < 2.9; })) continue; buses.push([x, z, Math.atan2(-tz, tx), 1]); } }
-  const root = new THREE.Group(), m4 = new THREE.Matrix4(), mat = vehicleMaterial(), under = contactShadows(list.length + buses.length), size = new THREE.Matrix4(); under.count = 0; root.add(under); const lying: typeof list = []; under.userData.items = lying;
+  const root = new THREE.Group(), m4 = new THREE.Matrix4(), mat = vehicleMaterial(), under = contactShadows(list.length), size = new THREE.Matrix4(); under.count = 0; root.add(under); const lying: typeof list = []; under.userData.items = lying;
   /** Four wheels on whatever is below each: two up on the kerb is the local custom. */
   const seat = (x: number, z: number, r: number, ax: number, tr: number) => { const c = Math.cos(r), s = -Math.sin(r), at = (u: number, v: number) => sf.y(x + c * u - s * v, z + s * u + c * v), a = at(ax, tr), b = at(ax, -tr), d = at(-ax, tr), e = at(-ax, -tr), X = new THREE.Vector3(c, (a + b - d - e) / (4 * ax), s).normalize(), Z = new THREE.Vector3(-s, (a + d - b - e) / (4 * tr), c), Y = new THREE.Vector3().crossVectors(Z, X).normalize(); Z.crossVectors(X, Y); return m4.makeBasis(X, Y, Z).setPosition(x, (a + b + d + e) / 4, z); };
   const tiled = (geo: THREE.BufferGeometry, far: THREE.BufferGeometry | null, items: typeof list, color: ((s: number) => string) | null, hw: number, hd: number, len: number, wid: number) => {
@@ -163,7 +162,6 @@ export function parkedCars(map: CityMap, occ: Occupancy, sim: Sim, sf: Surface):
     for (const mine of tiles.values()) for (const g of far ? [geo, far] : [geo]) { const im = new THREE.InstancedMesh(g, mat, mine.length); im.castShadow = im.receiveShadow = true; im.userData.lod = far ? (g === geo ? 'near' : 'far') : ''; im.userData.items = mine; mine.forEach(([x, z, r, s], i) => { im.setMatrixAt(i, seat(x, z, r, hw * 0.67, hd * 0.95)); if (color) im.setColorAt(i, new THREE.Color(color(s))); }); im.computeBoundingSphere(); root.add(im); }
   };
   root.userData.list = list; for (let t = 0; t < CAR_TYPES; t++) tiled(carGeometry(t), carGeometry(t, true), list.filter((c) => carType(h(c[3], 31)) === t), (s) => carColor(t, h(s, 33)), 2, 0.8, ...carSize(t));
-  tiled(busGeometry('trolley'), busGeometry('trolley', true), buses, null, 5.8, 1.2, 12, 2.5);
   return root;
 }
 

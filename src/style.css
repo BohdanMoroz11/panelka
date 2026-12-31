@@ -66,3 +66,11 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--ochre); out
 
 .quiet { background: var(--paper2); color: var(--ink); border-radius: 5px; padding: 7px 12px; text-align: left; font-weight: 550; } .quiet:hover { background: var(--line); } .quiet:disabled { color: #a9a48f; cursor: default; background: var(--paper2); }
 .quiet small { display: block; font-weight: 400; color: var(--dim); font-size: 12.5px; }
+
+.tabs button { font-size: 12.5px; }
+.badge { display: inline-block; color: #fff; border-radius: 4px; padding: 0 7px; margin-right: 8px; font-weight: 700; }
+.step, .model { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; padding: 4px 0; } .step small { color: var(--dim); margin-left: 7px; } .step b { display: inline-block; min-width: 26px; text-align: center; }
+.pm { width: 26px; height: 26px; border-radius: 5px; background: var(--paper2); font-weight: 700; } .pm:hover { background: var(--line); } .pm:disabled { color: #b9b39c; cursor: default; background: var(--paper2); }
+.model { padding: 8px 0; align-items: flex-start; } .model div { display: grid; gap: 1px; } .model small { color: var(--dim); font-size: 12px; } .model div:last-child { gap: 4px; flex: none; } .model .primary, .model .quiet { padding: 5px 9px; font-size: 12.5px; text-align: center; }
+.links { display: flex; gap: 16px; margin-top: 7px; } .policy section.draft { background: #f8e7bd; margin: 0 -14px; padding: 11px 14px; }
+.draft ol { margin: 8px 0; padding-left: 20px; font-size: 13px; } .draft li { padding: 2px 0; } .draft li .x { color: var(--red); font-weight: 700; padding: 0 7px; } .policy .row.sum { border-top: 1px solid var(--line); margin-top: 3px; padding-top: 4px; }
